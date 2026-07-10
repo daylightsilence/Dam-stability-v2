@@ -155,6 +155,7 @@ canvas{width:100%;border-radius:4px;display:block;background:var(--panel);border
       <div class="tog-row"><label for="ruleAutoOffset">Auto-detect beat offset</label><label class="toggle"><input type="checkbox" id="ruleAutoOffset" checked/><span class="sl"></span></label></div>
       <div class="tog-row"><label for="onsetSnap">Snap steps to melody grid</label><label class="toggle"><input type="checkbox" id="onsetSnap" checked/><span class="sl"></span></label></div>
       <div class="tog-row"><label for="melodyClose">Follow melody closely <span style="color:var(--muted);font-size:9px">(quiet parts)</span></label><label class="toggle"><input type="checkbox" id="melodyClose"/><span class="sl"></span></label></div>
+      <div class="tog-row"><label for="fineQuant">Fine melody timing (24ths/32nds)</label><label class="toggle"><input type="checkbox" id="fineQuant"/><span class="sl"></span></label></div>
       <div class="tog-row"><label for="forceBreaks">Force breaks in quiet sections</label><label class="toggle"><input type="checkbox" id="forceBreaks" checked/><span class="sl"></span></label></div>
       <div class="rules-group">Intensity &amp; Stamina</div>
       <div class="tog-row"><label for="staminaMode">Stamina mode (long continuous streams)</label><label class="toggle"><input type="checkbox" id="staminaMode" checked/><span class="sl"></span></label></div>
@@ -467,6 +468,20 @@ async function handleAudio(file){
   setP(42);log('Analyzing energy...');await tick();computeEnergy();
   setP(45);log('Detecting onsets...');await tick();computeOnsets();
   setP(65);log('Fitting tempo + offset...');await tick();detectedBPM=detectBPM();
+  // High-BPM second pass: onset detection ran with a 50ms merge window (so
+  // flams/grace notes collapse to one hit), but above ~135 BPM a genuine
+  // 32nd pair is closer than that and would merge too. Now that the BPM is
+  // known, re-detect with the window scaled to the song's own 32nd duration
+  // and re-fit, so fast songs keep their 32nds chartable.
+  {
+    const thirtySecond=60/detectedBPM/8;
+    if(thirtySecond<0.055){
+      const g=Math.max(0.02, thirtySecond*0.75);
+      log('High BPM ('+detectedBPM+') — re-detecting onsets with '+Math.round(g*1000)+'ms window for 32nds...','');
+      computeOnsets(g);
+      detectedBPM=detectBPM();
+    }
+  }
   document.getElementById('bpmBadge').textContent=detectedBPM.toFixed(1)+' BPM';
   setP(80);
   await tick();
@@ -636,7 +651,8 @@ async function computeSpectralFeatures(){
   odfN=nF; // success — spectral path is valid
 }
 
-function computeOnsets(){
+function computeOnsets(minGapSec){
+  const MINGAP=minGapSec||0.05; // default 50ms; high-BPM re-pass shrinks it
   const sens=+document.getElementById('onsetSens').value;
   onsetTimes=[];onsetStrengths=[];onsetBass=[];onsetCentroid=[];
   if(odfN>2){
@@ -661,7 +677,7 @@ function computeOnsets(){
     const bassMed=bl[Math.floor(bl.length*0.5)]||0;
     let maxBass=bl[Math.floor(bl.length*0.95)]||1; if(maxBass<=0)maxBass=1;
     const PWIN=Math.max(4,Math.round(0.35/specHopSec));
-    const MGAP=Math.max(1,Math.round(0.05/specHopSec));
+    const MGAP=Math.max(1,Math.round(MINGAP/specHopSec));
     // Look-ahead bass max per frame: at an attack frame the STFT window only
     // partially overlaps the sound, so instantaneous bass is near zero even
     // for a kick — the body arrives a few frames later. Routing the detector
@@ -718,7 +734,7 @@ function computeOnsets(){
     const v=Math.max(0,e-prevE);prevE=e;flux[h]=v;times[h]=base/sr;
   }
   let maxF=0;for(let i=0;i<nHops;i++)if(flux[i]>maxF)maxF=flux[i];
-  const PWIN=10,MGAP=Math.max(1,Math.round(0.05*sr/HOP));let lastHop=-MGAP;
+  const PWIN=10,MGAP=Math.max(1,Math.round(MINGAP*sr/HOP));let lastHop=-MGAP;
   for(let i=1;i<nHops-1;i++){
     const v=flux[i];let sum=0;
     for(let j=Math.max(0,i-PWIN);j<Math.min(nHops,i+PWIN);j++)sum+=flux[j];
@@ -1286,6 +1302,7 @@ function generateChart(block,bpm,energy,duration,manualRegions){
       const gap=(i+1<onsetTimes.length?onsetTimes[i+1]-onsetTimes[i]:beatDur*2);
       events.push({
         row,
+        t, // precise (grid-anchored) time — used for fine 24th/32nd quantization
         strength:onsetStrengths[i]||0,
         bass:onsetBass[i]||0,
         centroid:onsetCentroid[i]||0,
@@ -1580,6 +1597,15 @@ function generateChart(block,bpm,energy,duration,manualRegions){
     quietThresh=allStr.length?allStr[Math.floor(allStr.length*0.22)]:0; // bottom 22%
   }
   let placed=0, lastJumpRow=-99;
+  // Fine melody timing: a melody onset rarely sits exactly on a 16th — real
+  // lines hit quarters, 24ths (triplets), 32nds. When enabled, each sparse
+  // melody TAP records its sub-row shift (in 96ths-per-measure units, ±2
+  // around its 16th row, snapped to valid 24th/32nd positions). Streams,
+  // holds, jumps and manual regions stay pure 16ths; the shift is applied at
+  // export only where neighbors are empty, so dense passages never wobble.
+  const fineQuant=document.getElementById('fineQuant')?.checked ?? false;
+  const fine=new Int8Array(totalRows);
+  const fineUnit=rowDur/6; // 6 units per 16th row = 24 per beat = 96 per measure
   for(let k=0;k<kept.length;k++){
     const {row,e,i}=kept[k];
     if(notes[row]!==-1) continue;
@@ -1609,21 +1635,33 @@ function generateChart(block,bpm,energy,duration,manualRegions){
     }
     else{
       placeStep(row,cb);
+      if(fineQuant && !e.filler && !kept[k].manual && e.t!==undefined && notes[row]!==-1){
+        let pos=Math.round(e.t/fineUnit);
+        if(pos%3!==0 && pos%4!==0){ // snap to nearest valid 24th/32nd position
+          for(const d of [1,-1,2,-2]){ const p2=pos+d; if(p2%3===0||p2%4===0){pos=p2;break;} }
+        }
+        let shift=pos-row*6;
+        // ±5 units: onsetSnap may have placed the row a full 16th from the true
+        // position (e.g. a 24th snapped to the beat). The fine shift restores
+        // the TRUE time; beyond ±5 the row itself is too far — trust the grid.
+        if(shift>5||shift<-5) shift=0;
+        fine[row]=shift;
+      }
     }
     placed++;
   }
 
-  return {notes,rpb:RPB,jumpRows};
+  return {notes,rpb:RPB,jumpRows,fine};
 }
 
 // ── SM serialization ──────────────────────────────────────────────
-function notesToSM(notes,jumpRows){
+function notesToSM(notes,jumpRows,fine){
   const rpm=16,measures=[],jr=jumpRows||{};
   for(let i=0;i<notes.length;i+=rpm){
     const m=[];for(let k=0;k<rpm;k++)m.push({n:notes[i+k]!==undefined?notes[i+k]:-1,row:i+k});
     measures.push(m);
   }
-  return measures.map(m=>m.map(cell=>{
+  const cellStr=(cell)=>{
     const n=cell.n,r=['0','0','0','0'];
     if(n>=0&&n<=3)r[n]='1';
     if(n>=10&&n<=13)r[n-10]='2';
@@ -1633,7 +1671,33 @@ function notesToSM(notes,jumpRows){
     const j=jr[cell.row];
     if(j){if(r[j[0]]==='0')r[j[0]]='1';if(r[j[1]]==='0')r[j[1]]='1';}
     return r.join('');
-  }).join('\n')).join('\n,\n');
+  };
+  // A shift is only EFFECTIVE for a plain tap whose neighbor rows are empty
+  // (sparse melody). Dense passages (streams) keep straight 16ths.
+  const effShift=(cell)=>{
+    if(!fine||!fine[cell.row])return 0;
+    if(!(cell.n>=0&&cell.n<=3))return 0;         // taps only (not holds)
+    if(jr[cell.row])return 0;                     // jumps stay on the grid
+    const prev=cell.row>0?notes[cell.row-1]:-1;
+    const next=cell.row+1<notes.length?notes[cell.row+1]:-1;
+    if(prev!==-1||next!==-1)return 0;
+    return fine[cell.row];
+  };
+  return measures.map(m=>{
+    const shifts=m.map(effShift);
+    if(shifts.every(x=>x===0)){
+      return m.map(cellStr).join('\n');          // plain 16-line measure
+    }
+    // 96-line measure: place each 16th cell at line k*6 + shift
+    const lines=new Array(96).fill('0000');
+    m.forEach((cell,k)=>{
+      if(cell.n===-1&&!jr[cell.row])return;
+      let li=k*6+shifts[k];
+      if(li<0||li>95)li=k*6; // measure-boundary guard
+      lines[li]=cellStr(cell);
+    });
+    return lines.join('\n');
+  }).join('\n,\n');
 }
 
 function buildSM(title,artist,bpm,offset,charts,ext,safe){
@@ -1646,7 +1710,7 @@ function buildSM(title,artist,bpm,offset,charts,ext,safe){
   // note data, NOT in the offset. We anchor notes to the same phase, so the
   // offset is simply: detected beat phase + 9ms bias + user fine-tune.
   const hdr=`#TITLE:${title};\n#SUBTITLE:;\n#ARTIST:${artist};\n#TITLETRANSLIT:;\n#SUBTITLETRANSLIT:;\n#ARTISTTRANSLIT:;\n#GENRE:;\n#CREDIT:ITG StepGen;\n#BANNER:${safe}-banner.png;\n#BACKGROUND:${safe}-bg.png;\n#CDTITLE:;\n#MUSIC:${safe}.${ext};\n#OFFSET:${offset.toFixed(6)};\n#SAMPLESTART:12.000;\n#SAMPLELENGTH:13.000;\n#SELECTABLE:YES;\n#BPMS:0.000=${bpm.toFixed(3)};\n#STOPS:;\n\n`;
-  const cblocks=charts.map((c,i)=>{const name=diffNames[Math.min(base+i,4)];return`#NOTES:\n     dance-single:\n     ITG StepGen:\n     ${name}:\n     ${c.block}:\n     0.000,0.000,0.000,0.000,0.000:\n${notesToSM(c.notes,c.jumpRows)}\n;`;}).join('\n\n');
+  const cblocks=charts.map((c,i)=>{const name=diffNames[Math.min(base+i,4)];return`#NOTES:\n     dance-single:\n     ITG StepGen:\n     ${name}:\n     ${c.block}:\n     0.000,0.000,0.000,0.000,0.000:\n${notesToSM(c.notes,c.jumpRows,c.fine)}\n;`;}).join('\n\n');
   return hdr+cblocks;
 }
 
@@ -1659,7 +1723,7 @@ function buildSSC(title,artist,bpm,offset,charts,ext,safe){
   const hdr=`#VERSION:0.83;\n#TITLE:${title};\n#SUBTITLE:;\n#ARTIST:${artist};\n#TITLETRANSLIT:;\n#SUBTITLETRANSLIT:;\n#ARTISTTRANSLIT:;\n#GENRE:;\n#CREDIT:ITG StepGen;\n#BANNER:${safe}-banner.png;\n#BACKGROUND:${safe}-bg.png;\n#CDTITLE:;\n#MUSIC:${safe}.${ext};\n#OFFSET:${offset.toFixed(6)};\n#SAMPLESTART:12.000;\n#SAMPLELENGTH:13.000;\n#SELECTABLE:YES;\n#BPMS:0.000000=${bpm.toFixed(6)};\n#STOPS:;\n\n`;
   const cblocks=charts.map((c,i)=>{
     const name=diffNames[Math.min(base+i,4)];
-    return`//---------------dance-single - ----------------\n#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DESCRIPTION:ITG StepGen;\n#DIFFICULTY:${name};\n#METER:${c.block};\n#RADARVALUES:0,0,0,0,0;\n#NOTES:\n${notesToSM(c.notes,c.jumpRows)}\n;`;
+    return`//---------------dance-single - ----------------\n#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DESCRIPTION:ITG StepGen;\n#DIFFICULTY:${name};\n#METER:${c.block};\n#RADARVALUES:0,0,0,0,0;\n#NOTES:\n${notesToSM(c.notes,c.jumpRows,c.fine)}\n;`;
   }).join('\n\n');
   return hdr+cblocks;
 }
@@ -2224,11 +2288,11 @@ document.getElementById('genBtn').addEventListener('click',async()=>{
       // auto-copy inheritance). diffs are ordered easy→hard, mapping to slots
       // 0,1,2. If fewer than 3 difficulties, map by index.
       const manualR = manualEnabled ? manualRegionsForSlot(di, diffs.length) : null;
-      const {notes,rpb}=generateChart(block,bpm,energyCurve,audioBuffer.duration, manualR);
+      const {notes,rpb,jumpRows,fine}=generateChart(block,bpm,energyCurve,audioBuffer.duration, manualR);
       await tick();
       const nc=notes.filter(n=>n>=0&&n<=3).length;
       log('  Block '+block+': '+nc+' notes','ok');
-      charts.push({block,notes,rpb});
+      charts.push({block,notes,rpb,jumpRows,fine});
     }
     drawDensityChart(charts,audioBuffer.duration,bpm);
     const useAutoOff=document.getElementById('ruleAutoOffset').checked;
