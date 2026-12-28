@@ -109,6 +109,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
 /* === PASS/FAIL BANNER === */
 .result-banner{padding:12px 16px;border-radius:8px;font-size:15px;font-weight:700;text-align:center;margin-bottom:12px}
 .banner-pass{background:#e8f5e9;color:#1a7a3a;border:1px solid #c8e6c9}
+.banner-info{background:#e3f2fd;color:#0c447c;border:1px solid #bbdefb}
 .banner-fail{background:#fdecea;color:#c0392b;border:1px solid #ffcdd2}
 
 /* === COLLAPSIBLE === */
@@ -128,6 +129,8 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
   .metrics{grid-template-columns:1fr 1fr}
   .geo-layout{grid-template-columns:1fr}
   .tabs{border-radius:0}
+  header{flex-wrap:wrap;gap:10px}
+  .header-btns{flex-wrap:wrap}
 }
 
 /* === PRINT === */
@@ -153,7 +156,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
     <button class="btn" onclick="document.getElementById('projImport').click()" title="Load a saved project (.json)">&#128193; Open</button>
     <button class="btn" onclick="exportProject()" title="Save this project to a .json file">&#128190; Save</button>
     <button class="btn" onclick="switchTab('settings',5)">&#9881; Settings</button>
-    <button class="btn btn-p" onclick="runAnalysis()">&#9654; Run Analysis</button>
+    <button class="btn btn-p" onclick="runAndShow()">&#9654; Run Analysis</button>
   </div>
 </header>
 
@@ -188,7 +191,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
         <div class="btn-group" style="margin-bottom:8px">
           <button class="mode-btn active" id="mb-add" onclick="setMode('add')">+ Add Node</button>
           <button class="mode-btn" id="mb-move" onclick="setMode('move')">&#8662; Move Node</button>
-          <button class="mode-btn" id="mb-del" onclick="setMode('delete')">&#10005; Delete Node</button>
+          <button class="mode-btn" id="mb-delete" onclick="setMode('delete')">&#10005; Delete Node</button>
           <button class="mode-btn" id="mb-scale" onclick="setMode('scale')">&#8596; Set Scale</button>
           <button class="mode-btn" id="mb-datum" onclick="setMode('datum')">&#8213; Set Datum</button>
           <button class="btn btn-sm" onclick="clearAllNodes()" style="margin-left:auto">Clear All</button>
@@ -206,8 +209,8 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
       <div class="geo-controls">
         <div class="ctrl-label">Scale</div>
         <label>Scale (ft per pixel)</label>
-        <input type="number" id="scaleVal" value="1" step="0.001" oninput="state.scale=parseFloat(this.value)||1;redrawGeoCanvas()">
-        <label style="margin-top:6px">Unit</label>
+        <input type="number" id="scaleVal" value="1" step="0.001" oninput="state.scale=parseFloat(this.value)||1;computeRealNodes();updateNodeTable();redrawGeoCanvas()">
+        <label style="margin-top:6px">Unit for Set Scale distance (everything else is ft)</label>
         <select id="unitSel" onchange="state.unit=this.value">
           <option value="ft">ft</option>
           <option value="m">m</option>
@@ -275,10 +278,10 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
 
   <div class="card">
     <div class="card-title">Water Load Options</div>
-    <div class="note" style="margin-bottom:8px">Control which vertical hydrostatic forces are included. If headwater/tailwater are both above the concrete profile (overtopping), a nappe indicator can be shown instead.</div>
+    <div class="note" style="margin-bottom:8px">Water weight comes from the slope of each face, so a vertical face adds none. Water flowing down the downstream face is never counted as stabilising.</div>
     <label class="check-label"><input type="checkbox" id="inclUpstreamWater" checked onchange="onInputChange()"> Include upstream downward water force</label>
     <label class="check-label" style="margin-top:4px"><input type="checkbox" id="inclDownstreamWater" checked onchange="onInputChange()"> Include downstream downward water force</label>
-    <label class="check-label" style="margin-top:4px"><input type="checkbox" id="inclOvertopping" checked onchange="onInputChange()"> Show overtopping nappe indicator (if detected)</label>
+    <label class="check-label" style="margin-top:4px"><input type="checkbox" id="inclOvertopping" onchange="onInputChange()"> When overtopped, count water on the crest as weight (critical depth, 2/3 of head)</label>
   </div>
 
   <div class="card">
@@ -303,17 +306,18 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
       <div><label>Friction Angle &phi; (degrees)</label><input type="number" id="phi" value="35" oninput="onInputChange()"></div>
       <div><label>Cohesion c (psf)</label><input type="number" id="cohesion" value="0" oninput="onInputChange()"></div>
       <div style="display:flex;align-items:flex-end;padding-bottom:2px">
-        <label class="check-label"><input type="checkbox" id="useCohesion"> Use cohesion in sliding</label>
+        <label class="check-label"><input type="checkbox" id="useCohesion" onchange="onInputChange()"> Use cohesion in sliding</label>
       </div>
     </div>
     <div class="f2">
       <div>
-        <label>Foundation Type</label>
+        <label>Foundation Type (recorded in the report only)</label>
         <select id="foundationType">
           <option value="rock">Rock</option>
           <option value="soil">Soil</option>
         </select>
       </div>
+      <div><label>Allowable Bearing (psf, blank = not checked)</label><input type="number" id="qAllow" value="" oninput="onInputChange()"></div>
     </div>
   </div>
 
@@ -324,9 +328,9 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
         <label class="check-label"><input type="checkbox" id="hasDrain" checked onchange="onInputChange()"> Drain present</label>
       </div>
       <div><label>Drain Distance from Heel (ft)</label><input type="number" id="drainDist" value="10" oninput="onInputChange()"></div>
-      <div><label>Drain Efficiency (0–1)</label><input type="number" id="drainEff" value="0.67" step="0.01" oninput="onInputChange()"></div>
+      <div><label>Drain Efficiency (0–1)</label><input type="number" id="drainEff" value="0.50" min="0" max="1" step="0.01" oninput="onInputChange()"></div>
     </div>
-    <div class="note">Per USACE EM 1110-2-2100: drain efficiency reduces uplift at drain location. Default 0.67 (67%).</div>
+    <div class="note">USACE EM 1110-2-2100 limits drain efficiency to 0.50 unless testing justifies more. If the base cracks past the drains, the drains are ignored.</div>
   </div>
 
   <div class="card">
@@ -337,13 +341,13 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
       </div>
       <div><label>Cutoff Efficiency (0–1)</label><input type="number" id="cutoffEff" value="0.50" step="0.01" min="0" max="1" oninput="onInputChange()"></div>
     </div>
-    <div class="note">Reduces uplift at heel: 0 = no reduction (pH = headwater), 1 = full cutoff (pH = 0). Bilinear with drain if both present.</div>
+    <div class="note">Reduces uplift at the heel: 0 = full headwater, 1 = tailwater. Ignored once the base cracks. USACE limits drains and cutoff combined to 0.50.</div>
   </div>
 
   <div class="card">
     <div class="card-title">Silt / Soil Loads</div>
     <div style="margin-bottom:10px">
-      <label class="check-label"><input type="checkbox" id="hasUpstreamSilt" onchange="toggleSiltUI()"> Upstream Silt</label>
+      <label class="check-label"><input type="checkbox" id="hasUpstreamSilt" onchange="toggleSiltUI();onInputChange()"> Upstream Silt</label>
     </div>
     <div id="upstreamSiltFields" style="display:none">
       <div class="f3">
@@ -351,10 +355,11 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
         <div><label>Silt Submerged Unit Weight (pcf)</label><input type="number" id="siltUpUW" value="55" oninput="onInputChange()"></div>
         <div><label>Silt Friction Angle (deg)</label><input type="number" id="siltUpPhi" value="30" oninput="onInputChange()"></div>
       </div>
+      <div class="note">Active pressure (Ka). Silt can liquefy in an earthquake: set the friction angle to 0 to test that.</div>
     </div>
     <hr class="section-sep">
     <div style="margin-bottom:10px">
-      <label class="check-label"><input type="checkbox" id="hasDownstreamSoil" onchange="toggleSiltUI()"> Downstream Soil</label>
+      <label class="check-label"><input type="checkbox" id="hasDownstreamSoil" onchange="toggleSiltUI();onInputChange()"> Downstream Soil</label>
     </div>
     <div id="downstreamSoilFields" style="display:none">
       <div class="f3">
@@ -362,6 +367,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
         <div><label>Soil Submerged Unit Weight (pcf)</label><input type="number" id="siltDnUW" value="55" oninput="onInputChange()"></div>
         <div><label>Soil Friction Angle (deg)</label><input type="number" id="siltDnPhi" value="30" oninput="onInputChange()"></div>
       </div>
+      <div class="note">Resists sliding at at-rest pressure (K0 = 1 − sin φ). Untick it if the soil could scour.</div>
     </div>
   </div>
 
@@ -369,9 +375,9 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
     <div class="card-title">Seismic</div>
     <div class="f3">
       <div><label>Horizontal Seismic Coeff k&#x2095;</label><input type="number" id="kh" value="0.10" step="0.01" oninput="onInputChange()"></div>
-      <div><label>Vertical Seismic Coeff k&#x1D65; (optional)</label><input type="number" id="kv" value="0" step="0.01" oninput="onInputChange()"></div>
+      <div><label>Vertical Seismic Coeff k&#x1D65; (acts upward)</label><input type="number" id="kv" value="0" step="0.01" oninput="onInputChange()"></div>
       <div style="display:flex;align-items:flex-end;padding-bottom:4px">
-        <label class="check-label"><input type="checkbox" id="useWestergaard" checked> Include Westergaard Hydrodynamic</label>
+        <label class="check-label"><input type="checkbox" id="useWestergaard" checked onchange="onInputChange()"> Include Westergaard Hydrodynamic</label>
       </div>
     </div>
   </div>
@@ -385,7 +391,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
       <div><label>Ice Thrust (k/ft)</label><input type="number" id="iceLoad" value="5" step="0.5" oninput="onInputChange()"></div>
       <div><label>Ice Elevation (ft, blank = HW)</label><input type="number" id="iceElev" value="" step="1" oninput="onInputChange()"></div>
     </div>
-    <div class="note">Horizontal thrust applied at the ice/water surface (USACE EM 1110-2-2100 typical 5–10 k/ft). Acts in the driving (downstream) direction.</div>
+    <div class="note">Thrust acts downstream at the water surface, in the normal pool cases only. FERC Chapter 3 uses 5,000 psf times the ice thickness.</div>
   </div>
 
   <div class="card">
@@ -415,14 +421,26 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
   <div class="card">
     <div class="card-title">Design Code</div>
     <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:8px">
-      <label class="check-label"><input type="radio" name="designCode" value="ferc" checked> FERC Chapter 3</label>
-      <label class="check-label"><input type="radio" name="designCode" value="usace"> USACE EM 1110-2-2100</label>
+      <label class="check-label"><input type="radio" name="designCode" value="ferc" checked onchange="onInputChange()"> FERC Chapter 3</label>
+      <label class="check-label"><input type="radio" name="designCode" value="usace" onchange="onInputChange()"> USACE EM 1110-2-2100</label>
     </div>
+    <div id="fercOpts" class="f3">
+      <div><label>Hazard Potential</label><select id="hazard" onchange="onInputChange()"><option value="high">High or significant</option><option value="low">Low</option></select></div>
+    </div>
+    <div id="usaceOpts" style="display:none">
+      <div class="f3">
+        <div><label>Structure</label><select id="structClass" onchange="onInputChange()"><option value="critical">Critical</option><option value="normal">Normal</option></select></div>
+        <div><label>Site Information</label><select id="siteInfo" onchange="onInputChange()"><option value="ordinary">Ordinary</option><option value="well">Well defined</option><option value="limited">Limited</option></select></div>
+        <div><label>Earthquake (normal pool case)</label><select id="eqClass" onchange="onInputChange()"><option value="unusual">OBE (unusual)</option><option value="extreme">MDE / MCE (extreme)</option></select></div>
+      </div>
+      <label class="check-label"><input type="checkbox" id="eqSiteSpecific" onchange="onInputChange()"> k&#x2095; comes from site-specific ground motion</label>
+    </div>
+    <label class="check-label"><input type="checkbox" id="floodIsPMF" onchange="onInputChange()"> The flood case is the PMF</label>
     <div id="codeDesc" class="note"></div>
   </div>
 
   <div id="inputValidationMsg"></div>
-  <button class="btn btn-p btn-full" onclick="runAnalysis();switchTab('results',3)" style="font-size:15px;padding:12px">
+  <button class="btn btn-p btn-full" onclick="runAndShow()" style="font-size:15px;padding:12px">
     &#9654; Run Analysis
   </button>
 </div>
@@ -448,7 +466,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
 <!-- ===== RESULTS TAB ===== -->
 <div id="panel-results" class="panel">
   <div class="ctabs" id="resultCaseTabs"></div>
-  <div id="resultArea"></div>
+  <div id="resultArea"><div class="card note">No results yet. Fill in the Geometry and Input tabs, then press Run Analysis.</div></div>
   <div style="margin-top:1rem;display:flex;gap:8px" class="no-print">
     <button class="btn" onclick="exportCSV()">&#8659; Export CSV</button>
   </div>
@@ -494,9 +512,9 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
       <div>
         <label>Model</label>
         <select id="modelSel">
-          <option value="claude-sonnet-4-6">claude-sonnet-4-6 — Balanced (recommended)</option>
-          <option value="claude-opus-4-5">claude-opus-4-5 — Most capable</option>
-          <option value="claude-haiku-4-5">claude-haiku-4-5 — Fastest / cheapest</option>
+          <option value="claude-sonnet-5-6">Claude Sonnet 5.6 — Balanced (recommended)</option>
+          <option value="claude-opus-5-6">Claude Opus 5.6 — Most capable</option>
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 — Fastest / cheapest</option>
         </select>
       </div>
     </div>
@@ -510,7 +528,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
     <div class="card-title">About</div>
     <div class="note" style="line-height:1.8">
       DamStab performs preliminary stability screening of concrete gravity dams per FERC Chapter 3 and USACE EM 1110-2-2100.<br>
-      Checks include: sliding FS, overturning (Mr/Mo), eccentricity, resultant location, and base pressures.<br>
+      Checks include: sliding FS with cracked-base uplift, resultant location, base in compression, flotation and base pressures. The base plane is horizontal, and drains discharge at or below tailwater.<br>
       Load cases: Usual (normal pool), Flood, Seismic, Extreme (seismic + flood).<br>
       <strong>This tool is for screening only. A licensed professional engineer must verify all results.</strong>
     </div>
@@ -522,7 +540,7 @@ canvas{display:block;border:1px solid #e0e0e0;border-radius:8px;background:#fff}
 // === STATE ===
 const state = {
   apiKey: '',
-  apiModel: 'claude-sonnet-4-6',
+  apiModel: 'claude-sonnet-5-6',
   imgData: null,
   nodes: [],          // {x: px, y: px} canvas pixel coords
   realNodes: [],      // {x: ft, y: ft} real-world coords
@@ -533,7 +551,8 @@ const state = {
   scalePoints: [],    // for set-scale mode
   dragging: null,     // index of node being dragged
   datumPy: null,      // canvas pixel y of datum line (null = use bottom of canvas)
-  results: [],
+  results: {},
+  caseIdx: 0,         // load case shown on the Loads and Results tabs
   analysisRan: false,
   // Load canvas pan
   panMode: false,
@@ -541,6 +560,9 @@ const state = {
   panDragging: false,
   panStart: { x: 0, y: 0 }
 };
+
+// Escape text that came from files, the AI scan or typed labels before it goes into HTML
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // === TAB SWITCHING ===
 function switchTab(name, idx) {
@@ -550,8 +572,8 @@ function switchTab(name, idx) {
   document.querySelectorAll('.tab')[idx].classList.add('active');
   if (name === 'geometry') { redrawGeoCanvas(); updateGeoFig(); }
   if (name === 'input') { updateGeoFig('inputGeoCanvas'); }
-  if (name === 'loads' && state.analysisRan) showLoadCase(0);
-  if (name === 'results' && state.analysisRan) showResultCase(0);
+  // Recalculate so these tabs never show results for old inputs
+  if ((name === 'loads' || name === 'results') && state.analysisRan) runAnalysis();
 }
 
 // === SETTINGS ===
@@ -618,8 +640,14 @@ async function doAIScan() {
   const statusEl = document.getElementById('aiScanStatus');
   btn.disabled = true;
   statusEl.innerHTML = ' <span class="spinner"></span> Scanning with AI...';
-  const b64 = state.imgData.split(',')[1];
-  const mt = state.imgData.split(';')[0].split(':')[1] || 'image/jpeg';
+  // Shrink large photos so the request stays within API image limits
+  const img = state._bgImg, k = Math.min(1, 1568 / Math.max(img.width, img.height));
+  const tmp = document.createElement('canvas');
+  tmp.width = Math.round(img.width * k); tmp.height = Math.round(img.height * k);
+  const tctx = tmp.getContext('2d');
+  tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, tmp.width, tmp.height);
+  tctx.drawImage(img, 0, 0, tmp.width, tmp.height);
+  const mt = 'image/jpeg', b64 = tmp.toDataURL(mt, 0.9).split(',')[1];
   const canvas = document.getElementById('geoCanvas');
   const W = canvas.width, H = canvas.height;
   const prompt = `You are analyzing an engineering cross-section drawing of a concrete gravity dam.
@@ -639,7 +667,7 @@ Return ONLY valid JSON, no prose, no markdown fences:
       },
       body: JSON.stringify({
         model: state.apiModel,
-        max_tokens: 1500,
+        max_tokens: 8000,
         messages: [{
           role: 'user',
           content: [
@@ -652,9 +680,11 @@ Return ONLY valid JSON, no prose, no markdown fences:
     if (!res.ok) { const err = await res.json(); throw new Error(err.error?.message || res.status); }
     const data = await res.json();
     let raw = data.content.map(c => c.type === 'text' ? c.text : '').join('').trim();
-    raw = raw.replace(/^```json/, '').replace(/^```/, '').replace(/```$/, '').trim();
-    const parsed = JSON.parse(raw);
-    if (parsed.nodes && parsed.nodes.length >= 3) {
+    const block = raw.match(/\{[\s\S]*\}/);
+    if (!block) throw new Error('The AI reply had no node list. Try again or use a clearer image.');
+    const parsed = JSON.parse(block[0]);
+    parsed.nodes = (parsed.nodes || []).filter(n => isFinite(n.x) && isFinite(n.y)).slice(0, 50);
+    if (parsed.nodes.length >= 3) {
       state.nodes = parsed.nodes.map(n => ({
         x: n.x * W,
         y: n.y * H
@@ -662,13 +692,13 @@ Return ONLY valid JSON, no prose, no markdown fences:
       computeRealNodes();
       redrawGeoCanvas();
       updateNodeTable();
-      statusEl.innerHTML = ` <span class="badge b-ok">Scanned ${parsed.nodes.length} nodes</span>`;
-      if (parsed.notes) statusEl.innerHTML += ` <span class="note">${parsed.notes}</span>`;
+      statusEl.innerHTML = ` <span class="badge b-ok">Scanned ${parsed.nodes.length} nodes</span> <span class="note">Now set the scale and datum, and check every node.</span>`;
+      if (parsed.notes) statusEl.innerHTML += ` <span class="note">${esc(parsed.notes)}</span>`;
     } else {
       statusEl.innerHTML = ' <span class="badge b-warn">No nodes found. Try a clearer image.</span>';
     }
   } catch (err) {
-    statusEl.innerHTML = ` <span class="badge b-fail">Error: ${err.message}</span>`;
+    statusEl.innerHTML = ` <span class="badge b-fail">Error: ${esc(err.message)}</span>`;
   }
   btn.disabled = false;
 }
@@ -676,6 +706,7 @@ Return ONLY valid JSON, no prose, no markdown fences:
 // === GEO CANVAS INTERACTION ===
 const geoCanvas = document.getElementById('geoCanvas');
 
+const dragModes = ['move', 'datum'];
 function setMode(m) {
   state.mode = m;
   state.scalePoints = [];
@@ -690,6 +721,7 @@ function setMode(m) {
   };
   document.getElementById('scaleStatus').textContent = msgs[m] || '';
   geoCanvas.style.cursor = m === 'move' ? 'grab' : 'crosshair';
+  geoCanvas.style.touchAction = dragModes.includes(m) ? 'none' : 'manipulation'; // let the page scroll in tap modes
 }
 
 function canvasXY(e) {
@@ -711,11 +743,21 @@ function nearestNode(x, y, threshold = 15) {
   return best;
 }
 
-geoCanvas.addEventListener('mousedown', e => {
+// Mouse acts on press. Touch acts on press in the drag modes and on tap otherwise, so scrolling never adds nodes.
+let lastPointer = 'mouse';
+geoCanvas.addEventListener('pointerdown', e => {
+  lastPointer = e.pointerType;
+  if (e.button !== 0 || (e.pointerType === 'touch' && !dragModes.includes(state.mode))) return;
+  geoCanvas.setPointerCapture(e.pointerId);
+  geoPress(e);
+});
+geoCanvas.addEventListener('click', e => { if (lastPointer === 'touch' && !dragModes.includes(state.mode)) { geoPress(e); state.dragging = null; } });
+function geoPress(e) {
+  const touch = lastPointer === 'touch';
   const { x, y } = canvasXY(e);
   // Allow dragging datum line from any mode if click is within 8px of it
   const dpy = state.datumPy !== null ? state.datumPy : geoCanvas.height;
-  if (Math.abs(y - dpy) <= 8 && state.mode !== 'datum') {
+  if (!touch && Math.abs(y - dpy) <= 8 && state.mode !== 'datum' && nearestNode(x, y) < 0 && !(state.mode === 'add' && state.datumPy !== null)) {
     state.dragging = 'datum';
     return;
   }
@@ -726,10 +768,10 @@ geoCanvas.addEventListener('mousedown', e => {
     redrawGeoCanvas();
     updateNodeTable();
   } else if (state.mode === 'move') {
-    const i = nearestNode(x, y);
+    const i = nearestNode(x, y, touch ? 40 : 15);
     if (i >= 0) { state.dragging = i; geoCanvas.style.cursor = 'grabbing'; }
   } else if (state.mode === 'delete') {
-    const i = nearestNode(x, y);
+    const i = nearestNode(x, y, touch ? 40 : 15);
     if (i >= 0) {
       state.nodes.splice(i, 1);
       computeRealNodes();
@@ -755,19 +797,19 @@ geoCanvas.addEventListener('mousedown', e => {
           state.scalePoints[1].x - state.scalePoints[0].x,
           state.scalePoints[1].y - state.scalePoints[0].y
         );
-        state.scale = d / pxDist;
+        state.scale = d * (state.unit === 'm' ? 3.28084 : 1) / pxDist; // scale is always ft per pixel
         document.getElementById('scaleVal').value = state.scale.toFixed(4);
         computeRealNodes();
         updateNodeTable();
-        document.getElementById('scaleStatus').textContent = `Scale set: ${state.scale.toFixed(4)} ${state.unit}/px`;
+        document.getElementById('scaleStatus').textContent = `Scale set: ${state.scale.toFixed(4)} ft/px`;
       }
       state.scalePoints = [];
       redrawGeoCanvas();
     }
   }
-});
+}
 
-geoCanvas.addEventListener('mousemove', e => {
+geoCanvas.addEventListener('pointermove', e => {
   const { x, y } = canvasXY(e);
   if (state.mode === 'move' && state.dragging !== null && state.dragging !== 'datum') {
     state.nodes[state.dragging] = { x, y };
@@ -784,12 +826,12 @@ geoCanvas.addEventListener('mousemove', e => {
   }
 });
 
-geoCanvas.addEventListener('mouseup', () => {
+geoCanvas.addEventListener('pointerup', () => {
   state.dragging = null;
   if (state.mode === 'move') geoCanvas.style.cursor = 'grab';
 });
 
-geoCanvas.addEventListener('mouseleave', () => { state.dragging = null; });
+geoCanvas.addEventListener('pointercancel', () => { state.dragging = null; });
 
 function clearAllNodes() {
   if (!confirm('Clear all nodes?')) return;
@@ -814,7 +856,7 @@ function computeRealNodes() {
 
 function updateGeoInfo() {
   document.getElementById('geoInfo').textContent =
-    `Nodes: ${state.nodes.length} | Scale: ${state.scale.toFixed(4)} ${state.unit}/px`;
+    `Nodes: ${state.nodes.length} | Scale: ${state.scale.toFixed(4)} ft/px`;
 }
 
 // === DRAW GEO CANVAS ===
@@ -877,7 +919,7 @@ function redrawGeoCanvas() {
     ctx.fillStyle = '#e67e00';
     ctx.font = 'bold 11px monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('Base Elev = ' + state.baseElev.toFixed(1) + ' ' + state.unit, 6, datumPy - 4);
+    ctx.fillText('Base Elev = ' + state.baseElev.toFixed(1) + ' ft', 6, datumPy - 4);
     // Drag handle
     ctx.beginPath();
     ctx.arc(W - 16, datumPy, 7, 0, Math.PI * 2);
@@ -927,6 +969,8 @@ function updateNodeTable() {
       <td><input type="number" value="${n.y.toFixed(2)}" style="width:80px;padding:3px 6px;font-size:12px" onchange="updateNodeFromTable(${i},'y',parseFloat(this.value))"></td>
       <td><button class="btn btn-sm btn-danger" onclick="deleteNodeIdx(${i})">&#10005;</button></td>
     </tr>`).join('');
+  updateConcDisplay();
+  updateGeoFig();
 }
 
 function updateNodeFromTable(i, axis, val) {
@@ -942,6 +986,8 @@ function updateNodeFromTable(i, axis, val) {
     state.nodes[i].y = datumPy - (val - state.baseElev) / state.scale;
   }
   redrawGeoCanvas();
+  updateConcDisplay();
+  updateGeoFig();
 }
 
 function deleteNodeIdx(i) {
@@ -971,15 +1017,13 @@ function loadSampleGeometry() {
   const canvas = document.getElementById('geoCanvas');
   canvas.width = 700;
   canvas.height = 420;
-  state.scale = 0.15; // 0.15 ft/px → canvas 700px = 105ft wide
+  state.scale = 0.2; // ft per px, so the 80 ft height fits the 420 px canvas
   state.baseElev = 0;
   document.getElementById('scaleVal').value = state.scale;
   document.getElementById('geoBaseElev').value = 0;
   state._bgImg = null;
-  // Dam: heel at x=100px, toe at x=500px (60ft), height=80ft → 533px
-  // We'll fit: heel(100,380), toe(500,380), crest-toe(500-?,380-533)... let's just do real coords and convert
-  // Real: heel(0,0), toe(60,0), crest-upstream-top(6,80), upstream-top-heel(0,80)?
-  // Actually standard trapezoidal: heel(0,0), toe(60,0), crest-downstream(54,80), crest-upstream(0,80)
+  state.imgData = null;
+  // Real coordinates: heel(0,0), toe(60,0), crest downstream(54,80), crest upstream(0,80)
   const H_canvas = canvas.height;
   function px(rx, ry) {
     return { x: 50 + rx / state.scale, y: H_canvas - 10 - ry / state.scale };
@@ -991,6 +1035,7 @@ function loadSampleGeometry() {
     px(0, 80)   // crest upstream / heel top
   ];
   state.nodes = pts;
+  updateAIScanVisibility();
   // Set datum line to the base node pixel y
   state.datumPy = H_canvas - 10;
   computeRealNodes();
@@ -1003,6 +1048,8 @@ function loadSampleGeometry() {
   document.getElementById('twFlood').value = 15;
   document.getElementById('crestElev').value = 80;
   document.getElementById('baseElev').value = 0;
+  onInputChange();
+  updateGeoFig();
 }
 
 // === GEOMETRY FIGURE PREVIEW ===
@@ -1051,14 +1098,15 @@ function updateGeoFig(canvasId = 'geoFigCanvas') {
 
   // Upstream water
   const hwY = py2(p.hwNormal);
-  const heelX = px2(Math.min(...allX));
+  const { heel: hx, toe: tx } = getHeelToe(pts, p.baseElev);
+  const heelX = px2(hx);
   if (p.hwNormal > p.baseElev) {
     ctx.fillStyle = 'rgba(100,160,240,0.25)';
     ctx.fillRect(pad - 10, hwY, heelX - pad + 10, py2(p.baseElev) - hwY);
   }
 
   // Downstream water
-  const toeX = px2(Math.max(...allX));
+  const toeX = px2(tx);
   if (p.twNormal > p.baseElev) {
     ctx.fillStyle = 'rgba(100,160,240,0.18)';
     ctx.fillRect(toeX, py2(p.twNormal), W - pad + 10 - toeX, py2(p.baseElev) - py2(p.twNormal));
@@ -1093,8 +1141,6 @@ function updateGeoFig(canvasId = 'geoFigCanvas') {
   ctx.setLineDash([]);
   ctx.fillStyle = '#1a6cc7';
   ctx.font = '11px system-ui';
-  const hwLabelYOffset = (py2(p.hwNormal) - py2(p.crestElev) < 16) ? 14 : -4;
-  ctx.fillText('HW = ' + p.hwNormal.toFixed(2) + ' ft', pad - 8, py2(p.hwNormal) + hwLabelYOffset);
 
   // TW line
   if (p.twNormal > p.baseElev) {
@@ -1130,14 +1176,14 @@ function updateGeoFig(canvasId = 'geoFigCanvas') {
   ctx.fillStyle = '#333';
   ctx.font = 'bold 11px system-ui';
   ctx.textAlign = 'center';
-  ctx.fillText('Heel', px2(Math.min(...allX)), py2(p.baseElev) + 18);
-  ctx.fillText('Toe', px2(Math.max(...allX)), py2(p.baseElev) + 18);
+  ctx.fillText('Heel', px2(hx), py2(p.baseElev) + 18);
+  ctx.fillText('Toe', px2(tx), py2(p.baseElev) + 18);
   ctx.textAlign = 'left';
 
   // === KEY ELEVATION DASHED LINES ===
   {
-    const heelXp = px2(Math.min(...allX));
-    const toeXp  = px2(Math.max(...allX));
+    const heelXp = px2(hx);
+    const toeXp  = px2(tx);
     const drawElevLine = (elev, label, labelYShift, clr) => {
       const yp = py2(elev);
       ctx.strokeStyle = clr || '#888';
@@ -1187,8 +1233,8 @@ function updateGeoFig(canvasId = 'geoFigCanvas') {
 
   // === BASE-WIDTH DIMENSION LINE (below base) ===
   {
-    const heelXp = px2(Math.min(...allX));
-    const toeXp  = px2(Math.max(...allX));
+    const heelXp = px2(hx);
+    const toeXp  = px2(tx);
     const dimY   = py2(p.baseElev) + 35;
     const tickH  = 5;
     ctx.strokeStyle = '#444';
@@ -1202,7 +1248,7 @@ function updateGeoFig(canvasId = 'geoFigCanvas') {
     ctx.moveTo(toeXp,  dimY - tickH); ctx.lineTo(toeXp,  dimY + tickH);
     ctx.stroke();
     // Label
-    const B_val = Math.max(...allX) - Math.min(...allX);
+    const B_val = tx - hx;
     ctx.fillStyle = '#333';
     ctx.font = 'bold 10px system-ui';
     ctx.textAlign = 'center';
@@ -1213,7 +1259,7 @@ function updateGeoFig(canvasId = 'geoFigCanvas') {
   // === HEIGHT DIMENSION LINE (right side) ===
   {
     const highestY = Math.max(...pts.map(n => n.y));
-    const toeXp    = px2(Math.max(...allX));
+    const toeXp    = px2(tx);
     const dimX     = toeXp + 28;
     const baseYp   = py2(p.baseElev);
     const topYp    = py2(highestY);
@@ -1247,7 +1293,8 @@ function updateGeoFig(canvasId = 'geoFigCanvas') {
 
 // === INPUT HELPERS ===
 function getParams() {
-  const gv = id => parseFloat(document.getElementById(id).value) || 0;
+  // A blank field takes the default; a typed 0 stays 0.
+  const gv = (id, def = 0) => { const v = parseFloat(document.getElementById(id).value); return isFinite(v) ? v : def; };
   const gb = id => document.getElementById(id).checked;
   return {
     hwNormal: gv('hwNormal'),
@@ -1256,25 +1303,25 @@ function getParams() {
     twFlood: gv('twFlood'),
     baseElev: gv('baseElev'),
     crestElev: gv('crestElev'),
-    concUW: gv('concUW') || 150,
-    waterUW: gv('waterUW') || 62.4,
-    phi: gv('phi') || 35,
+    concUW: gv('concUW', 150),
+    waterUW: gv('waterUW', 62.4),
+    phi: gv('phi'),
     cohesion: gv('cohesion'),
     useCohesion: gb('useCohesion'),
     foundationType: document.getElementById('foundationType').value,
     hasDrain: gb('hasDrain'),
     drainDist: gv('drainDist'),
-    drainEff: gv('drainEff') || 0.67,
+    drainEff: gv('drainEff'),
     hasCutoff: gb('hasCutoff'),
-    cutoffEff: gv('cutoffEff') ?? 0.50,
+    cutoffEff: gv('cutoffEff'),
     hasUpstreamSilt: gb('hasUpstreamSilt'),
     siltUpElev: gv('siltUpElev'),
-    siltUpUW: gv('siltUpUW') || 55,
-    siltUpPhi: gv('siltUpPhi') || 30,
+    siltUpUW: gv('siltUpUW', 55),
+    siltUpPhi: gv('siltUpPhi'),
     hasDownstreamSoil: gb('hasDownstreamSoil'),
     siltDnElev: gv('siltDnElev'),
-    siltDnUW: gv('siltDnUW') || 55,
-    siltDnPhi: gv('siltDnPhi') || 30,
+    siltDnUW: gv('siltDnUW', 55),
+    siltDnPhi: gv('siltDnPhi', 30),
     kh: gv('kh'),
     kv: gv('kv'),
     useWestergaard: gb('useWestergaard'),
@@ -1288,6 +1335,13 @@ function getParams() {
     addLoads: getAdditionalLoads(),
     addHLoads: addHLoadState.map(r => ({ label: r.label || 'Added H Load', load: r.load, x: r.x, y: r.y })),
     designCode: document.querySelector('input[name=designCode]:checked')?.value || 'ferc',
+    hazard: document.getElementById('hazard').value,
+    floodIsPMF: gb('floodIsPMF'),
+    structClass: document.getElementById('structClass').value,
+    siteInfo: document.getElementById('siteInfo').value,
+    eqClass: document.getElementById('eqClass').value,
+    eqSiteSpecific: gb('eqSiteSpecific'),
+    qAllow: gv('qAllow'),
     inclUpstreamWater: gb('inclUpstreamWater'),
     inclDownstreamWater: gb('inclDownstreamWater'),
     inclOvertopping: gb('inclOvertopping')
@@ -1310,7 +1364,7 @@ function renderAddLoadTable() {
   if (!body) return;
   body.innerHTML = addLoadState.map((r, i) => `
     <tr>
-      <td><input type="text" value="${r.label.replace(/"/g,'&quot;')}" placeholder="e.g. Bridge"
+      <td><input type="text" value="${esc(r.label)}" placeholder="e.g. Bridge"
                  style="width:120px;padding:3px 6px;font-size:12px"
                  onchange="addLoadState[${i}].label=this.value;onInputChange()"></td>
       <td><input type="number" value="${r.load}" step="0.1"
@@ -1346,7 +1400,7 @@ function renderAddHLoadTable() {
   if (!body) return;
   body.innerHTML = addHLoadState.map((r, i) => `
     <tr>
-      <td><input type="text" value="${r.label.replace(/"/g,'&quot;')}" style="width:110px;padding:3px 6px;font-size:12px"
+      <td><input type="text" value="${esc(r.label)}" style="width:110px;padding:3px 6px;font-size:12px"
                  onchange="addHLoadState[${i}].label=this.value;onInputChange()"></td>
       <td><input type="number" value="${r.load}" step="0.1" style="width:80px;padding:3px 6px;font-size:12px"
                  onchange="addHLoadState[${i}].load=parseFloat(this.value)||0;onInputChange()"></td>
@@ -1393,13 +1447,14 @@ function toggleSiltUI() {
     document.getElementById('hasDownstreamSoil').checked ? 'block' : 'none';
 }
 function updateCodeDesc() {
-  const code = document.querySelector('input[name=designCode]:checked')?.value || 'ferc';
-  const descs = {
-    ferc: 'FERC Chapter 3: Usual FS≥1.5, Flood FS≥1.1, Seismic FS≥1.1. Resultant in middle third (usual), middle half (flood/seismic).',
-    usace: 'USACE EM 1110-2-2100: Usual FS≥2.0, Flood FS≥1.3, Seismic FS≥1.3, Extreme FS≥1.1. Resultant location governs.'
-  };
-  const el = document.getElementById('codeDesc');
-  if (el) el.textContent = descs[code] || '';
+  const p = getParams();
+  document.getElementById('fercOpts').style.display = p.designCode === 'ferc' ? 'grid' : 'none';
+  document.getElementById('usaceOpts').style.display = p.designCode === 'usace' ? 'block' : 'none';
+  const req = k => { const v = slidingRequirement(k, p).req; return v === null ? 'none' : v.toFixed(2); };
+  document.getElementById('codeDesc').textContent =
+    `Required sliding FS: Usual ${req('usual')}, Flood ${req('flood')}, Seismic ${req('seismic')}, Extreme ${req('extreme')}. ` +
+    (p.designCode === 'ferc' ? 'FERC sets no limit on seismic coefficient results, so those cases are information only.'
+                             : 'Base in compression: 100% usual, 75% unusual, resultant within base for extreme.');
 }
 
 // === GEOMETRY MATH ===
@@ -1442,575 +1497,400 @@ function getHeelToe(pts, baseElev) {
 }
 
 // === CRITERIA ===
-const CRITERIA = {
-  ferc: {
-    usual:   { fs_slide: 1.5,  fs_overturn: 2.0,  resultant: 'middle_third', label: 'FERC Usual' },
-    flood:   { fs_slide: 1.1,  fs_overturn: 1.3,  resultant: 'middle_half',  label: 'FERC Flood' },
-    seismic: { fs_slide: 1.1,  fs_overturn: 1.3,  resultant: 'on_base',      label: 'FERC Seismic' },
-    extreme: { fs_slide: 1.1,  fs_overturn: 1.3,  resultant: 'on_base',      label: 'FERC Extreme' }
-  },
-  usace: {
-    usual:   { fs_slide: 2.0,  fs_overturn: null, resultant: 'middle_third', label: 'USACE Usual' },
-    flood:   { fs_slide: 1.3,  fs_overturn: null, resultant: 'middle_half',  label: 'USACE Flood' },
-    seismic: { fs_slide: 1.3,  fs_overturn: null, resultant: 'middle_half',  label: 'USACE Seismic' },
-    extreme: { fs_slide: 1.1,  fs_overturn: null, resultant: 'on_base',      label: 'USACE Extreme' }
-  }
+// USACE EM 1110-2-2100 (2005) Tables 3-2, 3-3 (sliding), 3-4 (flotation), 3-5 (resultant).
+// FERC Engineering Guidelines Ch. 3 (2016) Tables 2 and 2A.
+const USACE_SLIDING = {
+  critical: { well:     { usual: 1.7, unusual: 1.3, extreme: 1.1 },
+              ordinary: { usual: 2.0, unusual: 1.5, extreme: 1.1 } }, // "limited" is not permitted
+  normal:   { well:     { usual: 1.4, unusual: 1.2, extreme: 1.1 },
+              ordinary: { usual: 1.5, unusual: 1.3, extreme: 1.1 },
+              limited:  { usual: 3.0, unusual: 2.6, extreme: 2.2 } }
 };
+const USACE_FLOTATION = { usual: 1.3, unusual: 1.2, extreme: 1.1 };
+const USACE_COMPRESSION = { usual: 1.0, unusual: 0.75, extreme: 0 }; // share of base in compression
+const FERC_TABLE2 = { high: { usual: 3.0, unusual: 2.0 }, low: { usual: 2.0, unusual: 1.25 } };
 
+const CASE_KEYS = ['usual', 'flood', 'seismic', 'extreme'];
 const LOAD_CASES = {
-  usual:   { hwKey: 'hwNormal', twKey: 'twNormal', seismic: false, label: 'Usual (Normal Pool)' },
-  flood:   { hwKey: 'hwFlood',  twKey: 'twFlood',  seismic: false, label: 'Flood' },
-  seismic: { hwKey: 'hwNormal', twKey: 'twNormal', seismic: true,  label: 'Seismic' },
-  extreme: { hwKey: 'hwFlood',  twKey: 'twFlood',  seismic: true,  label: 'Extreme (Seismic + Flood)' }
+  usual:   { hwKey: 'hwNormal', twKey: 'twNormal', seismic: false, ice: true,  label: 'Usual (Normal Pool)' },
+  flood:   { hwKey: 'hwFlood',  twKey: 'twFlood',  seismic: false, ice: false, label: 'Flood' },
+  seismic: { hwKey: 'hwNormal', twKey: 'twNormal', seismic: true,  ice: true,  label: 'Seismic' },
+  extreme: { hwKey: 'hwFlood',  twKey: 'twFlood',  seismic: true,  ice: false, label: 'Extreme (Seismic + Flood)' }
 };
 
-// === WATER WEDGE GEOMETRY ===
-// Computes the closed water polygon above/around the concrete for upstream or downstream.
-// isUpstream=true: from vertical line at leftmost concrete point, horizontal ray rightward
-//   to first concrete face intersection, then trace concrete down to heel, close horizontally.
-// isUpstream=false: from rightmost concrete point at tw, horizontal ray leftward to first
-//   concrete face intersection, then trace concrete down to toe, close horizontally.
-// Returns { F, arm (from toe), moment, polygon (real coords), centroid } or null.
-function computeWaterWedge(pts, heel, toe, waterElev, base, gw, isUpstream) {
-  if (waterElev <= base) return null;
-  const n = pts.length;
-  const allX = pts.map(p => p.x);
-  const allY = pts.map(p => p.y);
-  const minX = Math.min(...allX), maxX = Math.max(...allX);
-  const maxY = Math.max(...allY); // highest point
+function loadClass(caseKey, p) {
+  if (caseKey === 'usual') return 'usual';
+  if (caseKey === 'flood') return p.floodIsPMF ? 'extreme' : 'unusual';
+  if (caseKey === 'seismic') return p.eqClass === 'extreme' ? 'extreme' : 'unusual';
+  return 'extreme';
+}
 
-  // Check overtopping: water level is above the highest concrete point
-  const isOvertopping = waterElev > maxY;
-
-  // Reference vertical line x (leftmost for upstream, rightmost for downstream)
-  const refX = isUpstream ? minX : maxX;
-
-  // Cast horizontal ray from (refX, waterElev) toward the concrete face
-  // For upstream: ray goes rightward (+x) looking for the first concrete edge intersection
-  // For downstream: ray goes leftward (-x) looking for the first concrete edge intersection
-  let bestX = null, bestEdgeIdx = -1, bestT = 0;
-  for (let i = 0; i < n; i++) {
-    const a = pts[i], b = pts[(i + 1) % n];
-    // Edge must straddle the waterElev
-    if ((a.y - waterElev) * (b.y - waterElev) >= 0) continue;
-    const t = (waterElev - a.y) / (b.y - a.y);
-    const x = a.x + t * (b.x - a.x);
-    if (isUpstream) {
-      // Looking rightward: x must be > refX (not the far-left vertical itself)
-      if (x > refX + 0.01 && (bestX === null || x < bestX)) {
-        bestX = x; bestEdgeIdx = i; bestT = t;
-      }
-    } else {
-      // Looking leftward: x must be < refX
-      if (x < refX - 0.01 && (bestX === null || x > bestX)) {
-        bestX = x; bestEdgeIdx = i; bestT = t;
-      }
-    }
+// Required sliding FS and where it comes from. req === null means "no code limit applies".
+function slidingRequirement(caseKey, p) {
+  const cls = loadClass(caseKey, p), seismic = LOAD_CASES[caseKey].seismic;
+  if (p.designCode === 'usace') {
+    let site = p.siteInfo;
+    if (seismic && site === 'well') site = 'ordinary'; // required with the seismic coefficient method
+    if (seismic && p.structClass === 'critical' && !p.eqSiteSpecific)
+      return { req: cls === 'unusual' ? 1.7 : 1.3, src: 'EM 1110-2-2100 Table 3-2 note (no site-specific ground motion)' };
+    const row = USACE_SLIDING[p.structClass][site];
+    return { req: row ? row[cls] : null, src: `EM 1110-2-2100 Table ${p.structClass === 'critical' ? '3-2' : '3-3'}, ${cls}` };
   }
+  if (seismic) return { req: null, src: 'FERC does not accept the seismic coefficient method' };
+  if (p.useCohesion && p.cohesion > 0)
+    return { req: FERC_TABLE2[p.hazard][caseKey === 'usual' ? 'usual' : 'unusual'], src: 'FERC Ch. 3 Table 2 (cohesion used)' };
+  return caseKey === 'flood' && p.floodIsPMF
+    ? { req: 1.3, src: 'FERC Ch. 3 Table 2A (flood is the PMF)' }
+    : { req: 1.5, src: 'FERC Ch. 3 Table 2A (no cohesion)' };
+}
 
-  // If no intersection found and not overtopping, water surface is below the face — no wedge
-  if (bestX === null && !isOvertopping) return null;
-
-  // If overtopping (water above all concrete), return a flag with no polygon
-  if (isOvertopping) return { overtopping: true };
-
-  // Point A: where water surface meets the vertical reference line
-  const ptA = { x: refX, y: waterElev };
-  // Point B: where horizontal ray hits the concrete face
-  const ptB = { x: bestX, y: waterElev };
-
-  // Find the heel or toe corner node index in pts[]
-  const tol = (Math.max(...allY) - Math.min(...allY)) * 0.05 + 0.5;
-  const baseNodes = pts.filter(p => p.y <= Math.min(...allY) + tol);
-  let cornerNode;
-  if (isUpstream) {
-    cornerNode = baseNodes.reduce((b, p) => p.x < b.x ? p : b, baseNodes[0]);
+// Single source of truth for pass/fail. The Results tab, CSV and report all use this.
+function evaluateCase(loads, st, p, caseKey) {
+  const cls = loadClass(caseKey, p), seismic = LOAD_CASES[caseKey].seismic;
+  const usace = p.designCode === 'usace';
+  const scored = usace || !seismic;
+  const fs = v => isFinite(v) ? v.toFixed(2) : '∞';
+  const tol = 1e-6;
+  const slide = slidingRequirement(caseKey, p);
+  const checks = [];
+  checks.push({ name: 'Sliding FS = (N·tanφ + c·L) / ΣH', value: fs(st.FS_slide),
+    req: slide.req === null ? 'No code limit' : '≥ ' + slide.req.toFixed(2),
+    ok: slide.req === null ? null : st.FS_slide >= slide.req - tol, src: slide.src });
+  const pct = (100 * st.contact).toFixed(1) + '% of base';
+  if (usace) {
+    const need = USACE_COMPRESSION[cls];
+    checks.push({ name: 'Base in compression', value: pct,
+      req: need ? `≥ ${need * 100}%` : 'Resultant within base',
+      ok: st.onBase && !loads.unstable && st.contact >= need - tol, src: `EM 1110-2-2100 Table 3-5, ${cls}` });
+    checks.push({ name: 'Flotation FS', value: fs(st.FS_float), req: '≥ ' + USACE_FLOTATION[cls].toFixed(1),
+      ok: st.FS_float >= USACE_FLOTATION[cls] - tol, src: `EM 1110-2-2100 Table 3-4, ${cls}` });
   } else {
-    cornerNode = baseNodes.reduce((b, p) => p.x > b.x ? p : b, baseNodes[0]);
+    checks.push({ name: 'Crack stabilises, resultant within base', value: st.onBase && !loads.unstable ? pct + ' in compression' : 'Not stable',
+      req: '0 ≤ x_R ≤ B', ok: scored ? st.onBase && !loads.unstable : null, src: 'FERC Ch. 3 §3-5.2.4' });
   }
-  const cornerIdx = pts.indexOf(cornerNode);
+  const sMax = Math.max(st.sigma_toe, st.sigma_heel);
+  checks.push({ name: 'Peak base pressure', value: isFinite(sMax) ? sMax.toFixed(0) + ' psf' : 'n/a',
+    req: p.qAllow > 0 ? `≤ ${p.qAllow} psf` : 'Enter allowable to check',
+    ok: p.qAllow > 0 && scored ? sMax <= p.qAllow : null, src: 'User allowable bearing' });
+  const verdict = !scored ? 'info' : checks.some(c => c.ok === false) ? 'fail' : 'pass';
+  return { checks, verdict, req: slide.req, src: slide.src, cls, notes: caseNotes(loads, st, p, caseKey) };
+}
 
-  // Determine which end of the intersected edge is below the waterElev (toward base)
-  const edgeA = pts[bestEdgeIdx], edgeB = pts[(bestEdgeIdx + 1) % n];
-  // dir=1 means traverse forward (edgeB side is lower), dir=-1 means backward
-  const dir = (edgeB.y < waterElev) ? 1 : -1;
+function caseNotes(loads, st, p, caseKey) {
+  const n = [], lc = LOAD_CASES[caseKey];
+  if (loads.unstable) n.push('The base crack does not stabilise: the section overturns under the static loads. Values shown use full headwater uplift over the whole base.');
+  else if (loads.crack > 1e-6) n.push(`Base cracks ${loads.crack.toFixed(2)} ft from the heel. Full headwater uplift is applied over the crack${loads.drainLost ? ', and the crack passes the drain line, so the drains are ignored' : ''}.`);
+  if (lc.seismic) n.push('Uplift is held at its pre-earthquake value.');
+  if (lc.seismic && p.designCode === 'ferc') n.push('For information only. FERC does not accept the pseudo-static method: use a dynamic analysis, then check post-earthquake static stability (sliding FS ≥ 1.3).');
+  if (caseKey === 'extreme') n.push('Seismic plus flood is a conservative envelope, not a standard FERC or USACE load combination.');
+  if (caseKey === 'flood' && p.designCode === 'ferc' && p.floodIsPMF && !(p.useCohesion && p.cohesion > 0)) n.push('The 1.3 limit applies only when the PMF is the worst static case.');
+  if (p.hasDrain && p.drainEff > 0.5) n.push(`Drain efficiency ${p.drainEff} is above the 50% USACE design limit. It needs supporting tests and approval, and FERC expects instrument readings to back it.`);
+  if (p.hasCutoff && 1 - (1 - (p.hasDrain ? p.drainEff : 0)) * (1 - p.cutoffEff) > 0.5 + 1e-9 && p.designCode === 'usace') n.push('Combined drain and cutoff effectiveness is above the 50% USACE limit.');
+  if (loads.overtopped) n.push('Pool is above the crest. Water on the downstream face is not counted as stabilising weight. Confirm the tailwater is not swept away by the discharge.');
+  return n;
+}
 
-  // Collect concrete boundary nodes from ptB down to the corner (heel or toe)
-  const pathNodes = [];
-  let idx = dir > 0 ? (bestEdgeIdx + 1) % n : bestEdgeIdx;
-  for (let step = 0; step <= n; step++) {
-    pathNodes.push({ x: pts[idx].x, y: pts[idx].y });
-    if (idx === cornerIdx) break;
-    idx = dir > 0 ? (idx + 1) % n : (idx - 1 + n) % n;
+// === FACE WATER ===
+// Splits the outline into upstream and downstream faces, each listed from the base upward.
+function damFaces(pts, heel, toe) {
+  let s = 0;
+  pts.forEach((a, i) => { const b = pts[(i + 1) % pts.length]; s += a.x * b.y - b.x * a.y; });
+  const P = s >= 0 ? pts : [...pts].reverse(); // counterclockwise
+  const n = P.length, minY = Math.min(...P.map(q => q.y)), maxY = Math.max(...P.map(q => q.y));
+  const tolB = (maxY - minY) * 0.05 + 0.1, tolT = (maxY - minY) * 0.001 + 1e-6;
+  const corner = x => P.reduce((b, q, i) => (q.y <= minY + tolB && Math.abs(q.x - x) < 1e-6 && (b < 0 || q.y < P[b].y)) ? i : b, -1);
+  const iH = corner(heel), iT = corner(toe);
+  const top = P.map((q, i) => i).filter(i => P[i].y >= maxY - tolT);
+  const iU = top.reduce((b, i) => P[i].x < P[b].x ? i : b, top[0]);
+  const iD = top.reduce((b, i) => P[i].x > P[b].x ? i : b, top[0]);
+  const walk = (from, to) => { const out = [P[from]]; for (let i = from, k = 0; i !== to && k < n; k++) { i = (i + 1) % n; out.push(P[i]); } return out; };
+  return { up: walk(iU, iH).reverse(), dn: walk(iT, iD), topY: maxY, xU: P[iU].x, xD: P[iD].x };
+}
+
+// Vertical water load on one face: exact integral of γ·(waterElev − y)·dx along the wetted face.
+// A vertical face gives zero; an overhang gives an upward force.
+function faceWater(face, waterElev, gw, toe, isUpstream) {
+  const sgn = isUpstream ? 1 : -1;
+  const wet = [];
+  let A = 0, Ax = 0;
+  if (face[0].y < waterElev) wet.push(face[0]);
+  for (let i = 0; i + 1 < face.length; i++) {
+    let a = face[i], b = face[i + 1];
+    if (a.y >= waterElev && b.y >= waterElev) continue;
+    const cut = (u, v) => { const t = (waterElev - u.y) / (v.y - u.y); return { x: u.x + t * (v.x - u.x), y: waterElev }; };
+    if (a.y > waterElev) a = cut(b, a); else if (b.y > waterElev) b = cut(a, b);
+    const f = q => waterElev - q.y, dx = sgn * (b.x - a.x), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    A += (f(a) + f(b)) / 2 * dx;
+    Ax += (f(a) * a.x + 4 * f(m) * m.x + f(b) * b.x) / 6 * dx; // Simpson, exact here
+    wet.push(b);
   }
+  if (Math.abs(A) < 1e-3) return null;
+  const poly = [...wet];
+  if (poly[poly.length - 1].y < waterElev) poly.push({ x: poly[poly.length - 1].x, y: waterElev });
+  poly.push({ x: face[0].x, y: waterElev });
+  const xc = Ax / A, F = A * gw / 1000, arm = toe - xc;
+  const yc = (Math.min(...poly.map(q => q.y)) + waterElev) / 2;
+  return { F, arm, moment: F * arm, area: A, centroid: { x: xc, y: yc }, polygon: poly };
+}
 
-  // Close the polygon: A (refX, waterElev) → B (bestX, waterElev) → concrete path → back to A
-  // Also include the base corner at base elevation if corner isn't exactly at base
-  const baseCorner = { x: cornerNode.x, y: base };
-  const otherBaseCorner = { x: refX, y: base };
-
-  const poly = [ptA, ptB, ...pathNodes];
-  // Close along the base back to ptA's x
-  if (Math.abs(pathNodes[pathNodes.length - 1].y - base) < tol) {
-    poly.push(otherBaseCorner);
+// === UPLIFT ===
+// Pressure profile (ksf) along the base for a crack of length T from the heel.
+function upliftProfile(p, B, pHfull, pT, T) {
+  const drain = p.hasDrain && p.drainDist > 0 && p.drainDist < B;
+  const d = p.drainDist, E = drain ? p.drainEff : 0;
+  if (T >= B - 1e-9) return [{ x: 0, p: pHfull }, { x: B, p: pHfull }];
+  const pts = [];
+  let start;
+  if (T > 1e-9) { pts.push({ x: 0, p: pHfull }, { x: T, p: pHfull }); start = pHfull; }
+  else { start = p.hasCutoff ? pT + (pHfull - pT) * (1 - p.cutoffEff) : pHfull; pts.push({ x: 0, p: start }); T = 0; }
+  if (drain && T <= d) pts.push({ x: d, p: pT + (1 - E) * (start - pT) * (B - d) / (B - T), drain: true });
+  pts.push({ x: B, p: pT });
+  return pts;
+}
+function integrateUplift(prof, B) {
+  let U = 0, M = 0; // M about the toe
+  for (let i = 0; i + 1 < prof.length; i++) {
+    const a = prof[i], b = prof[i + 1], L = b.x - a.x;
+    if (L <= 0) continue;
+    U += (a.p + b.p) / 2 * L;
+    M += L / 6 * (a.p * (2 * (B - a.x) + (B - b.x)) + b.p * ((B - a.x) + 2 * (B - b.x)));
   }
-
-  if (poly.length < 3) return null;
-
-  const cent = polygonCentroid(poly);
-  if (!cent || cent.area < 0.001) return null;
-
-  const F = cent.area * gw / 1000; // kips/ft
-  const armFromToe = toe - cent.x;
-  return {
-    F, arm: armFromToe, moment: F * armFromToe,
-    centroid: { x: cent.x, y: cent.y },
-    polygon: poly, area: cent.area,
-    overtopping: false
-  };
+  return { U, M };
 }
 
 // === FORCE CALCULATION ===
-function calcLoads(pts, p, caseKey) {
+// Everything except uplift, which depends on the crack length.
+function baseForces(pts, p, caseKey, seismic) {
   const lc = LOAD_CASES[caseKey];
-  const hw = p[lc.hwKey];
-  const tw = p[lc.twKey];
-  const base = p.baseElev;
-  const gw = p.waterUW;
-  const gc = p.concUW;
-
+  const hw = p[lc.hwKey], tw = p[lc.twKey], base = p.baseElev, gw = p.waterUW;
   const { heel, toe } = getHeelToe(pts, base);
   const B = toe - heel;
-
-  // Geometry — centroid of the dam polygon (signed-area formula, valid for any winding)
   const cent = polygonCentroid(pts);
-  const area = cent.area;
-  let W = area * gc / 1000; // kips/ft
-  let cx = cent.x; // real x coord of centroid (absolute)
-  let cy = cent.y; // real y coord of centroid (absolute elevation)
-  let weightNote = `Area=${area.toFixed(2)} ft², γ=${gc} pcf`;
-
-  // #12 — manual override of weight / centroid
+  let W = cent.area * p.concUW / 1000, cx = cent.x, cy = cent.y;
+  let weightNote = `Area=${cent.area.toFixed(2)} ft², γ=${p.concUW} pcf`;
   if (p.overrideConc) {
-    W  = p.manWeight;
-    cx = heel + p.manCgX;        // manual X̄ entered relative to heel
-    cy = base + p.manCgY;        // manual Ȳ entered relative to base
-    weightNote = `manual override (W, X̄, Ȳ user-set)`;
+    W = p.manWeight; cx = heel + p.manCgX; cy = base + p.manCgY;
+    weightNote = 'manual override (W, X̄, Ȳ user-set)';
   }
+  const hd = Math.max(0, hw - base), td = Math.max(0, tw - base);
+  const faces = damFaces(pts, heel, toe);
+  const topElev = Math.max(faces.topY, p.crestElev); // crest input may include gates above the concrete
+  const overtopped = hw > topElev + 1e-9;
+  const v = [], h = [];
+  const addV = (label, F, arm, note, extra) => v.push({ label, F, arm, moment: F * arm, note, ...extra });
+  const addH = (label, F, arm, note, extra) => h.push({ label, F, arm, moment: F * arm, note, ...extra });
 
-  const hd = Math.max(0, hw - base); // headwater depth above base
-  const td = Math.max(0, tw - base); // tailwater depth
-
-  // Polygon winding sign (used in sections 1c and 9)
-  let signedA = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const j = (i + 1) % pts.length;
-    signedA += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
-  }
-  const wsign = signedA >= 0 ? 1 : -1; // +1 = CCW, -1 = CW
-
-  // x-coordinate of the highest concrete node (crest point)
-  const x_crest = pts.reduce((best, n) => n.y > best.y ? n : best, pts[0]).x;
-
-  const vForces = [];
-  const hForces = [];
-
-  // 1. Self weight — moment arm from toe
-  const armW = toe - cx; // from toe
-  vForces.push({
-    label: 'Concrete Weight W',
-    F: W,
-    arm: armW,
-    moment: W * armW,
-    note: weightNote
+  addV('Concrete Weight W', W, toe - cx, weightNote);
+  p.addLoads.forEach(al => {
+    if (Math.abs(al.load) < 1e-9) return;
+    addV(al.label, al.load, B - al.x, `added load @ ${al.x.toFixed(2)} ft from heel`, { xAbs: heel + al.x, yAbs: al.y });
   });
 
-  // 1b. #5 — additional user-defined vertical loads (bridge, gate, pier, etc.)
-  if (Array.isArray(p.addLoads)) {
-    p.addLoads.forEach(al => {
-      if (Math.abs(al.load) < 1e-9) return;
-      const xAbs = heel + al.x;        // x entered relative to heel
-      const arm  = toe - xAbs;         // moment arm from toe
-      vForces.push({
-        label: al.label,
-        F: al.load,
-        arm,
-        moment: al.load * arm,
-        xAbs, yAbs: al.y,
-        note: `added load @ ${al.x.toFixed(2)} ft from heel`
-      });
-    });
+  let upstreamWedge = null, downstreamWedge = null, crestWater = null;
+  if (hd > 0 && p.inclUpstreamWater) upstreamWedge = faceWater(faces.up, hw, gw, toe, true);
+  if (td > 0 && p.inclDownstreamWater) downstreamWedge = faceWater(faces.dn, tw, gw, toe, false);
+  const wNote = w => `Area=${w.area.toFixed(2)} ft², x̄=${(w.centroid.x - heel).toFixed(2)} ft from heel`;
+  if (upstreamWedge) addV('Upstream Water Weight', upstreamWedge.F, upstreamWedge.arm, wNote(upstreamWedge));
+  if (downstreamWedge) addV('Downstream Water Weight', downstreamWedge.F, downstreamWedge.arm, wNote(downstreamWedge));
+  if (overtopped && p.inclOvertopping && faces.xD - faces.xU > 0.01 && hw > faces.topY) {
+    const depth = 2 / 3 * (hw - faces.topY), w = faces.xD - faces.xU; // critical depth on a flat crest
+    crestWater = { x1: faces.xU, x2: faces.xD, y: faces.topY, depth };
+    addV('Water on Crest', depth * w * gw / 1000, toe - (faces.xU + faces.xD) / 2, `critical depth ${depth.toFixed(2)} ft over ${w.toFixed(2)} ft crest`);
   }
 
-  // 1c. Vertical water weight — upstream and downstream wedge geometry.
-  const landingSegs = []; // kept for compatibility but unused
-  let upstreamWedge = null, downstreamWedge = null;
-  let isOvertopping = false;
+  // Horizontal water: pressure above the top of the dam does not act on it.
+  const water = (label, depth, elev, sign) => {
+    if (depth <= 0) return;
+    const h0 = Math.min(depth, Math.max(0, elev - topElev)), H = depth - h0;
+    const F = 0.5 * gw * (depth * depth - h0 * h0) / 1000;
+    const arm = H / 3 * (2 * h0 + depth) / (h0 + depth);
+    addH(label, sign * F, arm, `h=${depth.toFixed(2)} ft${h0 > 0 ? `, ${h0.toFixed(2)} ft above crest excluded` : ''}`);
+  };
+  water('Headwater HW', hd, hw, 1);
+  water('Tailwater TW', td, tw, -1);
 
-  if (hd > 0 && p.inclUpstreamWater !== false) {
-    const result = computeWaterWedge(pts, heel, toe, hw, base, gw, true);
-    if (result) {
-      if (result.overtopping) {
-        isOvertopping = true;
-      } else {
-        upstreamWedge = result;
-        vForces.push({
-          label: 'Upstream Water Weight (↓)',
-          F: result.F,
-          arm: result.arm,
-          moment: result.moment,
-          note: `Area=${result.area.toFixed(2)} ft², centroid x=${result.centroid.x.toFixed(2)} ft`
-        });
-      }
-    }
-  }
-
-  if (td > 0 && p.inclDownstreamWater !== false) {
-    const result = computeWaterWedge(pts, heel, toe, tw, base, gw, false);
-    if (result && !result.overtopping) {
-      downstreamWedge = result;
-      vForces.push({
-        label: 'Downstream Water Weight (↓)',
-        F: result.F,
-        arm: result.arm,
-        moment: result.moment,
-        note: `Area=${result.area.toFixed(2)} ft², centroid x=${result.centroid.x.toFixed(2)} ft`
-      });
-    }
-  }
-
-  // Detect overtopping from downstream side too
-  if (!isOvertopping && td > 0) {
-    const result = computeWaterWedge(pts, heel, toe, tw, base, gw, false);
-    if (result && result.overtopping) isOvertopping = true;
-  }
-
-  // 2. Uplift
-  const pH_full = gw * hd / 1000; // ksf at heel without cutoff
-  const pH = p.hasCutoff ? pH_full * (1 - p.cutoffEff) : pH_full; // reduced by cutoff wall
-  const pT = gw * td / 1000; // ksf at toe
-  let upliftForce = 0, upliftMoment = 0;
-
-  if (p.hasDrain && p.drainDist > 0 && p.drainDist < B) {
-    const d = p.drainDist; // from heel
-    // FERC: baseline is the linear interpolated pressure at drain position.
-    // E=0 → no reduction (stays on linear line heel→toe).
-    // E=1 → fully reduced to tailwater at drain, then flat pT to toe.
-    const pLinear = pH - (pH - pT) * (d / B); // linear pressure at drain (no drain effect)
-    const pD = pLinear - p.drainEff * (pLinear - pT); // reduced by efficiency
-    // Trapezoid 1: heel to drain
-    const U1 = 0.5 * (pH + pD) * d;
-    const arm1_fromHeel = d * (pH + 2 * pD) / (3 * (pH + pD + 1e-12));
-    const arm1_fromToe = B - arm1_fromHeel;
-    // Trapezoid 2: drain to toe
-    const U2 = 0.5 * (pD + pT) * (B - d);
-    const arm2_fromHeel = d + (B - d) * (pD + 2 * pT) / (3 * (pD + pT + 1e-12));
-    const arm2_fromToe = B - arm2_fromHeel;
-    upliftForce = -(U1 + U2);
-    upliftMoment = -(U1 * arm1_fromToe + U2 * arm2_fromToe);
-    vForces.push({
-      label: 'Uplift U (with drain)',
-      F: upliftForce,
-      arm: Math.abs(upliftMoment / (upliftForce + 1e-12)),
-      moment: upliftMoment,
-      note: `pHeel=${(pH*1000).toFixed(0)}, pDrain=${(pD*1000).toFixed(0)}, pToe=${(pT*1000).toFixed(0)} psf`
-    });
-  } else {
-    // Linear uplift, no drain — arm measured from toe (consistent with drain case)
-    upliftForce = -0.5 * (pH + pT) * B;
-    const uArm = B * (2 * pH + pT) / (3 * (pH + pT + 1e-12)); // arm from toe
-    upliftMoment = upliftForce * uArm;
-    vForces.push({
-      label: 'Uplift U (no drain)',
-      F: upliftForce,
-      arm: uArm,
-      moment: upliftMoment,
-      note: `pHeel=${(pH*1000).toFixed(0)}, pToe=${(pT*1000).toFixed(0)} psf`
-    });
-  }
-
-  // 3. Upstream silt vertical
+  const damH = faces.topY - base;
   if (p.hasUpstreamSilt && p.siltUpElev > base) {
-    const hs = Math.min(p.siltUpElev - base, hd);
+    const hs = Math.min(p.siltUpElev - base, damH);
     const Ka = Math.pow(Math.tan((45 - p.siltUpPhi / 2) * Math.PI / 180), 2);
-    // Vertical force: weight of silt on upstream inclined face (simplified: if upstream face is vertical, Fv=0)
-    // Find upstream face slope
-    const upFaceNodes = pts.filter(n => Math.abs(n.x - heel) < B * 0.1);
-    const Fv_silt = p.siltUpUW * hs * 0 / 1000; // simplified: 0 for vertical face
-    if (Math.abs(Fv_silt) > 0.001) {
-      vForces.push({ label: 'Upstream Silt (vert)', F: Fv_silt, arm: B, moment: Fv_silt * B, note: '' });
+    addH('Upstream Silt H', 0.5 * Ka * p.siltUpUW * hs * hs / 1000, hs / 3, `Ka=${Ka.toFixed(3)}, hs=${hs.toFixed(2)} ft`);
+  }
+  if (p.hasDownstreamSoil && p.siltDnElev > base) {
+    const hs = Math.min(p.siltDnElev - base, damH);
+    const K0 = 1 - Math.sin(p.siltDnPhi * Math.PI / 180);
+    addH('Downstream Soil H', -0.5 * K0 * p.siltDnUW * hs * hs / 1000, hs / 3, `at-rest K0=${K0.toFixed(3)}, hs=${hs.toFixed(2)} ft`);
+  }
+  if (seismic) {
+    if (p.kh > 0) {
+      addH('Seismic (concrete)', p.kh * W, cy - base, `kh=${p.kh}, W=${W.toFixed(1)} k/ft`);
+      if (p.useWestergaard && hd > 0)
+        addH('Westergaard Hydrodyn.', 7 / 12 * p.kh * gw * hd * hd / 1000, 0.4 * hd, '(7/12)·kh·γw·h² at 0.4h');
     }
+    if (p.kv > 0) addV('Seismic Vertical (up)', -p.kv * W, toe - cx, `kv=${p.kv} acting upward on the concrete`);
   }
-
-  // 4. Headwater horizontal
-  if (hd > 0) {
-    const FHW = 0.5 * gw * hd * hd / 1000; // kips/ft
-    const yArm = hd / 3; // from base
-    hForces.push({
-      label: 'Headwater HW',
-      F: FHW,
-      arm: yArm,
-      moment: FHW * yArm,
-      note: `h=${hd.toFixed(2)} ft`
-    });
+  if (lc.ice && p.hasIce && p.iceLoad > 0) {
+    const iceEl = p.iceElev !== null ? p.iceElev : hw;
+    addH('Ice Thrust', p.iceLoad, iceEl - base, `applied at EL ${iceEl.toFixed(1)} ft`);
   }
+  p.addHLoads.forEach(al => {
+    if (Math.abs(al.load) < 1e-9) return;
+    addH(al.label, al.load, al.y - base, `added horiz load @ EL ${al.y.toFixed(2)} ft`, { xAbs: heel + al.x, yAbs: al.y });
+  });
+  return { v, h, heel, toe, B, W, cx, cy, area: cent.area, hd, td, topElev, overtopped, upstreamWedge, downstreamWedge, crestWater,
+           pHfull: gw * hd / 1000, pT: gw * td / 1000 };
+}
 
-  // 5. Tailwater horizontal (opposing)
-  if (td > 0) {
-    const FTW = -0.5 * gw * td * td / 1000;
-    const yArm = td / 3;
-    hForces.push({
-      label: 'Tailwater TW',
-      F: FTW,
-      arm: yArm,
-      moment: FTW * yArm,
-      note: `h=${td.toFixed(2)} ft`
-    });
+const sumOf = (list, k) => list.reduce((s, f) => s + f[k], 0);
+
+// Cracked-base iteration: lengthen the crack until effective stress at its tip is zero.
+function solveCrack(F, p) {
+  const V = sumOf(F.v, 'F'), M = sumOf(F.v, 'moment') - sumOf(F.h, 'moment'), B = F.B;
+  let T = 0;
+  for (let i = 0; i < 20000; i++) {
+    const u = integrateUplift(upliftProfile(p, B, F.pHfull, F.pT, T), B);
+    const N = V - u.U, x = (M - u.M) / N;
+    if (N <= 1e-9 || x <= 1e-9) return { T: B, unstable: true };
+    const next = x < B / 3 ? B - 3 * x : 0;
+    if (next <= T + 1e-10 * B) return { T, unstable: false };
+    T = next;
   }
+  return { T: B, unstable: true };
+}
 
-  // 6. Upstream silt horizontal
-  if (p.hasUpstreamSilt && p.siltUpElev > base) {
-    const hs = Math.min(p.siltUpElev - base, hd);
-    const Ka = Math.pow(Math.tan((45 - p.siltUpPhi / 2) * Math.PI / 180), 2);
-    const Fs_h = 0.5 * Ka * p.siltUpUW * hs * hs / 1000;
-    const yArm = hs / 3;
-    hForces.push({
-      label: 'Upstream Silt H',
-      F: Fs_h,
-      arm: yArm,
-      moment: Fs_h * yArm,
-      note: `Ka=${Ka.toFixed(3)}, hs=${hs.toFixed(2)} ft`
-    });
-  }
-
-  // 7. Seismic
-  if (lc.seismic && p.kh > 0) {
-    // Concrete inertia
-    const Feq = p.kh * W;
-    hForces.push({
-      label: 'Seismic (concrete)',
-      F: Feq,
-      arm: cy - base,
-      moment: Feq * (cy - base),
-      note: `kh=${p.kh}, W=${W.toFixed(1)} kips/ft`
-    });
-    // Westergaard hydrodynamic
-    if (p.useWestergaard && hd > 0) {
-      const Fhd = 0.555 * p.kh * gw * hd * hd / 1000;
-      const yArmHD = 0.4 * hd;
-      hForces.push({
-        label: 'Westergaard Hydrodyn.',
-        F: Fhd,
-        arm: yArmHD,
-        moment: Fhd * yArmHD,
-        note: `Simplified Westergaard`
-      });
-    }
-  }
-
-  // 8. #11 — Ice load (horizontal thrust at the ice/water surface)
-  if (p.hasIce && p.iceLoad > 0) {
-    const iceEl = (p.iceElev !== null && p.iceElev !== undefined) ? p.iceElev : hw;
-    const yArm = iceEl - base; // arm above base
-    hForces.push({
-      label: 'Ice Thrust',
-      F: p.iceLoad,
-      arm: yArm,
-      moment: p.iceLoad * yArm,
-      note: `applied at EL ${iceEl.toFixed(1)} ft`
-    });
-  }
-
-  // 9. Additional user-defined horizontal loads
-  if (Array.isArray(p.addHLoads)) {
-    p.addHLoads.forEach(al => {
-      if (Math.abs(al.load) < 1e-9) return;
-      const xAbs = heel + al.x;
-      const yAbs = al.y;
-      const arm  = yAbs - base;
-      hForces.push({
-        label: al.label || 'Added H Load',
-        F: al.load,
-        arm,
-        moment: al.load * arm,
-        xAbs, yAbs,
-        note: `added horiz load @ x=${al.x.toFixed(2)} ft from heel, y=${al.y.toFixed(2)} ft`
-      });
-    });
-  }
-
-  // Overtopping nappe: weight of water sitting on top of dam
-  if (isOvertopping) {
-    const segs = [];
-    for (let i = 0; i < pts.length; i++) segs.push([pts[i], pts[(i + 1) % pts.length]]);
-    const N_samp = 200;
-    const dx = B / N_samp;
-    let nappeArea = 0, nappeXMoment = 0;
-    for (let i = 0; i <= N_samp; i++) {
-      const x = heel + dx * i;
-      const waterY = hw + (tw - hw) * (x - heel) / B;
-      let damY = base;
-      for (const [a, b] of segs) {
-        const xlo = Math.min(a.x, b.x), xhi = Math.max(a.x, b.x);
-        if (x < xlo - 1e-9 || x > xhi + 1e-9) continue;
-        const y = Math.abs(b.x - a.x) < 1e-9
-          ? Math.max(a.y, b.y)
-          : a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
-        if (y > damY) damY = y;
-      }
-      const h = Math.max(0, waterY - damY);
-      const w = (i === 0 || i === N_samp) ? 0.5 : 1.0;
-      nappeArea += w * h * dx;
-      nappeXMoment += w * h * x * dx;
-    }
-    if (nappeArea > 0.01) {
-      const nappeF = nappeArea * gw / 1000; // k/ft downward (positive)
-      const nappeCx = nappeXMoment / nappeArea;
-      const nappeArm = toe - nappeCx;
-      vForces.push({
-        label: 'Overtopping Nappe',
-        F: nappeF,
-        arm: nappeArm,
-        moment: nappeF * nappeArm,
-        note: `Area=${nappeArea.toFixed(1)} ft², x̄=${(nappeCx - heel).toFixed(1)} ft from heel`
-      });
-    }
-  }
-
-  // Sums
-  const sumV = vForces.reduce((s, f) => s + f.F, 0);
-  const sumH = hForces.reduce((s, f) => s + f.F, 0);
-  const sumMV = vForces.reduce((s, f) => s + f.moment, 0); // moments from toe (stabilizing +)
-  const sumMH = hForces.reduce((s, f) => s + f.moment, 0); // overturning moments
-
-  // Store uplift pressure intensities (psf) for drawing the trapezoidal diagram
-  const upliftPressures = { pH: pH * 1000, pH_full: pH_full * 1000, pT: pT * 1000, hasCutoff: p.hasCutoff && p.cutoffEff > 0 };
-  if (p.hasDrain && p.drainDist > 0 && p.drainDist < B) {
-    const _pLinear = pH - (pH - pT) * (p.drainDist / B);
-    upliftPressures.pD = (_pLinear - p.drainEff * (_pLinear - pT)) * 1000;
-    upliftPressures.drainX = heel + p.drainDist;
-  }
-  return { vForces, hForces, sumV, sumH, sumMV, sumMH, B, heel, toe, hd, td, W, cx, cy, area, upliftPressures, upstreamWedge, downstreamWedge, isOvertopping, landingSegs };
+function calcLoads(pts, p, caseKey) {
+  const lc = LOAD_CASES[caseKey];
+  const stat = baseForces(pts, p, caseKey, false);
+  const { T, unstable } = solveCrack(stat, p);           // crack from static loads
+  const F = lc.seismic ? baseForces(pts, p, caseKey, true) : stat; // earthquake leaves uplift unchanged
+  const { B, heel, toe, pHfull, pT } = F;
+  const profile = upliftProfile(p, B, pHfull, pT, T);
+  const { U, M } = integrateUplift(profile, B);
+  const drainActive = profile.some(q => q.drain);
+  const hasDrain = p.hasDrain && p.drainDist > 0 && p.drainDist < B;
+  const vForces = [...F.v];
+  vForces.push({ label: `Uplift U (${drainActive ? 'with drain' : hasDrain ? 'drain lost to crack' : 'no drain'})`,
+    F: -U, arm: U > 0 ? M / U : B / 2, moment: -M,
+    note: profile.map(q => `${(q.p * 1000).toFixed(0)}@${q.x.toFixed(1)}`).join(', ') + ' (psf @ ft from heel)' });
+  const hForces = F.h;
+  return { vForces, hForces, sumV: sumOf(vForces, 'F'), sumH: sumOf(hForces, 'F'),
+    sumMV: sumOf(vForces, 'moment'), sumMH: sumOf(hForces, 'moment'),
+    B, heel, toe, hd: F.hd, td: F.td, W: F.W, cx: F.cx, cy: F.cy, area: F.area, topElev: F.topElev,
+    upliftProfile: profile, U, crack: unstable ? B : T, unstable, drainLost: hasDrain && !drainActive,
+    upstreamWedge: F.upstreamWedge, downstreamWedge: F.downstreamWedge, crestWater: F.crestWater, overtopped: F.overtopped };
 }
 
 // === STABILITY CHECKS ===
-function checkStability(loads, p, caseKey) {
-  const { sumV, sumH, sumMV, sumMH, B, heel, toe } = loads;
-  const phiRad = p.phi * Math.PI / 180;
-  const coh = p.useCohesion ? p.cohesion / 1000 : 0; // ksf
-
-  // Sliding FS = (N*tan(phi) + c*B) / H
-  const N = sumV; // net vertical (uplift already negative)
-  const frictionR = Math.max(0, N) * Math.tan(phiRad);
-  const cohesionR = coh * B;
-  const H_drive = Math.abs(sumH);
-  const FS_slide = H_drive > 1e-6 ? (frictionR + cohesionR) / H_drive : Infinity;
-
-  // Overturning moments about toe
-  // Stabilizing: weight * arm, TW vertical * arm (already in sumMV with correct signs)
-  // Overturning: uplift * arm, HW * arm (already in sumMH)
-  // Net moment about toe from all vertical forces:
-  const MV_net = sumMV; // from vForces (moments about toe)
-  const MH_net = sumMH; // from hForces (overturning)
-
-  // Mr = stabilizing moments: positive vertical + stabilizing horizontal (e.g. TW opposing overturning)
-  const Mr_v = loads.vForces.filter(f => f.moment > 0).reduce((s, f) => s + f.moment, 0);
-  const Mr_h = Math.abs(loads.hForces.filter(f => f.moment < 0).reduce((s, f) => s + f.moment, 0));
-  const Mr = Mr_v + Mr_h;
-  // Mo = destabilizing moments: negative vertical (uplift) + overturning horizontal (HW, seismic, ice)
-  const Mo_v = Math.abs(loads.vForces.filter(f => f.moment < 0).reduce((s, f) => s + f.moment, 0));
-  const Mo_h = Math.abs(loads.hForces.filter(f => f.moment > 0).reduce((s, f) => s + f.moment, 0));
-  const Mo = Mo_v + Mo_h;
-  const FS_OT = Mo > 1e-6 ? Mr / Mo : Infinity;
-
-  // Resultant location (from toe)
-  // x_R = net moment about toe / net vertical force
-  const netM = MV_net - MH_net; // net moment about toe
-  const x_R = Math.abs(N) > 1e-6 ? netM / N : B / 2;
-  const e = B / 2 - x_R; // eccentricity from center
-
-  // Resultant location checks
-  const inMiddleThird = Math.abs(e) <= B / 6;
-  const inMiddleHalf = Math.abs(e) <= B / 4;
-  const onBase = x_R >= 0 && x_R <= B;
-
-  // Base pressures
-  let sigma_toe, sigma_heel;
-  if (Math.abs(e) <= B / 6) {
-    sigma_toe = N / B * (1 + 6 * Math.abs(e) / B) * (e >= 0 ? 1 : 1);
-    sigma_heel = N / B * (1 - 6 * Math.abs(e) / B);
-    // Sign: if e>0 (resultant toward heel), toe pressure is lower
-    sigma_toe = N / B + 6 * N * e / (B * B);
-    sigma_heel = N / B - 6 * N * e / (B * B);
-  } else {
-    // Triangular distribution
-    sigma_toe = 2 * N / (3 * x_R);
-    sigma_heel = 0; // tension not transferred
+function checkStability(loads, p) {
+  const { sumV: N, sumH, sumMV, sumMH, B } = loads;
+  const x_R = Math.abs(N) > 1e-9 ? (sumMV - sumMH) / N : B / 2; // from toe
+  const e = B / 2 - x_R;                                       // + toward toe
+  const onBase = N > 0 && x_R > 0 && x_R < B;
+  let L = 0, sigma_toe = NaN, sigma_heel = NaN;                // L = length in compression
+  if (onBase) {
+    if (Math.abs(e) <= B / 6 * (1 + 1e-9)) {
+      L = B; sigma_toe = N / B * (1 + 6 * e / B); sigma_heel = N / B * (1 - 6 * e / B);
+    } else if (e > 0) { L = 3 * x_R; sigma_toe = 2 * N / L; sigma_heel = 0; }
+    else { L = 3 * (B - x_R); sigma_heel = 2 * N / L; sigma_toe = 0; }
+    if (loads.crack > 0) L = Math.min(L, B - loads.crack);
   }
-
-  return {
-    FS_slide, FS_OT, Mr, Mo, N, H_drive,
-    frictionR, cohesionR,
-    x_R, e, B,
-    inMiddleThird, inMiddleHalf, onBase,
-    sigma_toe: sigma_toe * 1000, // psf
-    sigma_heel: sigma_heel * 1000,
-    tension: sigma_heel < -1
-  };
+  const frictionR = Math.max(0, N) * Math.tan(p.phi * Math.PI / 180);
+  const cohesionR = p.useCohesion ? p.cohesion / 1000 * L : 0; // only where the base is in contact
+  const H_drive = Math.abs(sumH);
+  const pick = (list, s) => Math.abs(sumOf(list.filter(f => f.moment * s > 0), 'moment'));
+  const Mr = pick(loads.vForces, 1) + pick(loads.hForces, -1);
+  const Mo = pick(loads.vForces, -1) + pick(loads.hForces, 1);
+  const down = sumOf(loads.vForces.filter(f => !f.label.startsWith('Uplift')), 'F');
+  return { FS_slide: H_drive > 1e-6 ? (frictionR + cohesionR) / H_drive : Infinity,
+    FS_float: loads.U > 1e-9 ? down / loads.U : Infinity, FS_OT: Mo > 1e-6 ? Mr / Mo : Infinity,
+    Mr, Mo, N, H_drive, frictionR, cohesionR, x_R, e, B, L, contact: L / B, onBase,
+    inMiddleThird: Math.abs(e) <= B / 6 * (1 + 1e-9), sigma_toe: sigma_toe * 1000, sigma_heel: sigma_heel * 1000 };
 }
 
 // === RUN ANALYSIS ===
+function selfIntersects(pts) {
+  const c = (a, b, q) => (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x), n = pts.length;
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const a = pts[i], b = pts[i + 1], q = pts[j], r = pts[(j + 1) % n];
+    if (c(a, b, q) * c(a, b, r) < 0 && c(q, r, a) * c(q, r, b) < 0) return true;
+  }
+  return false;
+}
+function validateInputs(pts, p) {
+  const errs = [], warns = [];
+  const num = id => parseFloat(document.getElementById(id).value);
+  if (pts.length < 3) return { errs: ['Define at least 3 nodes in the Geometry tab.'], warns };
+  if (selfIntersects(pts)) errs.push('The dam outline crosses itself. Reorder the nodes so they run around the perimeter.');
+  const { heel, toe } = getHeelToe(pts, p.baseElev), B = toe - heel;
+  if (!(B > 0) || !(polygonArea(pts) > 0)) errs.push('The dam outline has no base width or area.');
+  [['hwNormal', 'Headwater, normal'], ['hwFlood', 'Headwater, flood'], ['twNormal', 'Tailwater, normal'], ['twFlood', 'Tailwater, flood'], ['baseElev', 'Base elevation'],
+   ['concUW', 'Concrete unit weight'], ['waterUW', 'Water unit weight'], ['phi', 'Friction angle']]
+    .forEach(([id, l]) => { if (!isFinite(num(id))) errs.push(l + ' is blank.'); });
+  if (p.hwNormal <= p.baseElev) errs.push('Headwater Normal must be above Base Elevation.');
+  if (p.hwFlood < p.hwNormal) warns.push('Flood headwater is below normal pool.');
+  if (p.twNormal > p.hwNormal || p.twFlood > p.hwFlood) warns.push('Tailwater is above headwater, so the net water load acts upstream.');
+  if (!(p.phi > 0 && p.phi < 90)) errs.push('Friction angle must be between 0 and 90 degrees.');
+  if (!(p.concUW > 0) || !(p.waterUW > 0)) errs.push('Unit weights must be above zero.');
+  if (p.hasDrain && !(p.drainDist > 0 && p.drainDist < B)) errs.push(`Drain distance must be between 0 and the base width (${B.toFixed(1)} ft).`);
+  if (p.hasDrain && !(p.drainEff >= 0 && p.drainEff <= 1)) errs.push('Drain efficiency must be between 0 and 1.');
+  if (p.hasCutoff && !(p.cutoffEff >= 0 && p.cutoffEff <= 1)) errs.push('Cutoff efficiency must be between 0 and 1.');
+  if (p.overrideConc && !(p.manWeight > 0)) errs.push('Manual weight must be above zero.');
+  if (p.kh < 0 || p.kv < 0) errs.push('Seismic coefficients cannot be negative.');
+  if (p.designCode === 'usace' && p.structClass === 'critical' && p.siteInfo === 'limited') errs.push('USACE does not permit limited site information for a critical structure.');
+  const ys = pts.map(q => q.y), minY = Math.min(...ys), H = Math.max(...ys) - minY;
+  if (Math.abs(minY - p.baseElev) > 0.01 * H + 0.05) warns.push(`The lowest node is at EL ${minY.toFixed(2)} but the base elevation is ${p.baseElev.toFixed(2)}. Water depths use the base elevation, so line these up.`);
+  return { errs, warns };
+}
+
+// Returns true when results were produced.
 function runAnalysis() {
   updateConcDisplay();
-  const p = getParams();
-  const pts = state.realNodes;
-
-  // Validate
-  const msgs = [];
-  if (pts.length < 3) msgs.push('Define at least 3 nodes in the Geometry tab.');
-  if (p.hwNormal <= p.baseElev) msgs.push('Headwater Normal must be above Base Elevation.');
-  if (p.phi <= 0) msgs.push('Friction angle must be > 0.');
+  const p = getParams(), pts = state.realNodes;
+  const { errs, warns } = validateInputs(pts, p);
   const vm = document.getElementById('inputValidationMsg');
-  if (msgs.length > 0) {
-    if (vm) vm.innerHTML = `<div class="sbar s-err">${msgs.join('<br>')}</div>`;
-    return;
+  vm.innerHTML = (errs.length ? `<div class="sbar s-err">${errs.map(esc).join('<br>')}</div>` : '') +
+                 (warns.length ? `<div class="sbar s-warn">${warns.map(esc).join('<br>')}</div>` : '');
+  if (errs.length) {
+    clearResults();
+    switchTab('input', 1);
+    vm.scrollIntoView({ block: 'center' });
+    return false;
   }
-  if (vm) vm.innerHTML = '';
-
   state.results = {};
-  ['usual', 'flood', 'seismic', 'extreme'].forEach(caseKey => {
+  CASE_KEYS.forEach(caseKey => {
     const loads = calcLoads(pts, p, caseKey);
-    const stability = checkStability(loads, p, caseKey);
-    state.results[caseKey] = { loads, stability, caseKey, p };
+    const stability = checkStability(loads, p);
+    state.results[caseKey] = { loads, stability, caseKey, p, warns, ev: evaluateCase(loads, stability, p, caseKey) };
   });
-
   state.analysisRan = true;
   buildCaseTabs();
-  showLoadCase(0);
-  showResultCase(0);
+  showLoadCase(state.caseIdx);
+  showResultCase(state.caseIdx);
+  return true;
+}
+function runAndShow() { if (runAnalysis()) switchTab('results', 3); }
+function clearResults() {
+  state.results = {}; state.analysisRan = false;
+  ['loadCaseTabs', 'resultCaseTabs', 'loadTableContent'].forEach(id => document.getElementById(id).innerHTML = '');
+  document.getElementById('resultArea').innerHTML = '<div class="card note">No results yet. Fill in the Geometry and Input tabs, then press Run Analysis.</div>';
+  const c = document.getElementById('loadCanvas'); c.getContext('2d').clearRect(0, 0, c.width, c.height);
 }
 
 function buildCaseTabs() {
-  const caseKeys = ['usual', 'flood', 'seismic', 'extreme'];
   const labels = ['Usual', 'Flood', 'Seismic', 'Extreme'];
   ['loadCaseTabs', 'resultCaseTabs'].forEach((tabId, ti) => {
-    document.getElementById(tabId).innerHTML = caseKeys.map((k, i) =>
-      `<button class="ctab${i === 0 ? ' active' : ''}" onclick="${ti === 0 ? 'selLoadCase' : 'selResultCase'}(${i},this)">${labels[i]}</button>`
+    document.getElementById(tabId).innerHTML = CASE_KEYS.map((k, i) =>
+      `<button class="ctab${i === state.caseIdx ? ' active' : ''}" onclick="${ti === 0 ? 'selLoadCase' : 'selResultCase'}(${i})">${labels[i]}</button>`
     ).join('');
   });
 }
 
 // === LOADS TAB ===
-function selLoadCase(i, btn) {
-  btn.parentNode.querySelectorAll('.ctab').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  showLoadCase(i);
-}
+function selLoadCase(i) { state.caseIdx = i; buildCaseTabs(); showLoadCase(i); showResultCase(i); }
 
 function showLoadCase(idx) {
   if (!state.analysisRan) return;
-  const caseKeys = ['usual', 'flood', 'seismic', 'extreme'];
-  const key = caseKeys[idx];
+  const key = CASE_KEYS[idx];
   const res = state.results[key];
   if (!res) return;
   state.activeResultTab = key;
@@ -2040,7 +1920,7 @@ function drawLoadDiagram(res) {
   const sy = (H - 2 * pad) / (maxY - minY);
   const s = Math.min(sx, sy);
   // Apply pan offset
-  const ox = pad - minX * s + state.panOffset.x;
+  const ox = (W - (maxX - minX) * s) / 2 - minX * s + state.panOffset.x; // centred, so side labels fit
   const oy = H - pad + minY * s + state.panOffset.y;
   const px = x => ox + x * s;
   const py = y => oy - y * s;
@@ -2077,89 +1957,41 @@ function drawLoadDiagram(res) {
   // === PRESSURE SCALE ===
   // hwIntensity = pressure intensity at base (ksf), NOT the resultant force
   // Triangle base width and uplift depth both use this same scale so they match.
-  const hwIntensity = (p.waterUW || 62.4) * hd / 1000;  // ksf at base (γ × h)
+  const hwIntensity = p.waterUW * hd / 1000;  // ksf at base (γ × h)
   const pressScale = hwIntensity > 0 ? (B * s * 0.42) / hwIntensity : 40; // px per ksf
 
   // === UPLIFT pressure diagram (trapezoid below base line) ===
-  // upliftPressures.pH is already reduced by cutoff wall efficiency.
   {
-    const { pH, pT, pD, drainX } = loads.upliftPressures || {};
-    if (pH !== undefined) {
-      const heelPx = px(heel), toePx = px(toe);
-      const twIntensityLocal = (p.waterUW || 62.4) * td / 1000; // ksf at toe
-      const upliftH = (pH / 1000) * pressScale;   // pixel depth at heel — uses reduced pH
-      const upliftT = twIntensityLocal * pressScale; // pixel depth at toe
-      const baseY   = py(p.baseElev);
-
-      const drawUpliftTrap = (x1, y1, x2, y2, alpha) => {
-        ctx.beginPath();
-        ctx.moveTo(x1, baseY);
-        ctx.lineTo(x1, baseY + y1);
-        ctx.lineTo(x2, baseY + y2);
-        ctx.lineTo(x2, baseY);
-        ctx.closePath();
-        ctx.fillStyle = `rgba(192,57,43,${alpha})`;
-        ctx.fill();
-        ctx.strokeStyle = '#c0392b';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      };
-
-      if (p.hasDrain && drainX !== undefined) {
-        const drPx  = px(drainX);
-        const upliftD = (pD / 1000) * pressScale;
-        drawUpliftTrap(heelPx, upliftH, drPx, upliftD, 0.25);
-        drawUpliftTrap(drPx, upliftD, toePx, upliftT, 0.18);
-        // Drain marker on uplift
-        ctx.setLineDash([3,3]);
-        ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(drPx, baseY); ctx.lineTo(drPx, baseY + upliftD + 8); ctx.stroke();
-        ctx.setLineDash([]);
-        // pD label
-        ctx.fillStyle = '#c0392b'; ctx.font = '9px monospace'; ctx.textAlign = 'center';
-        ctx.fillText((pD/1000).toFixed(2)+' ksf', drPx, baseY + upliftD + 18);
-      } else {
-        drawUpliftTrap(heelPx, upliftH, toePx, upliftT, 0.25);
+    const prof = loads.upliftProfile;
+    {
+      const heelPx = px(heel), toePx = px(toe), baseY = py(p.baseElev);
+      const X = q => px(heel + q.x), Y = q => baseY + q.p * pressScale;
+      ctx.beginPath();
+      ctx.moveTo(heelPx, baseY);
+      prof.forEach(q => ctx.lineTo(X(q), Y(q)));
+      ctx.lineTo(toePx, baseY);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(192,57,43,0.22)'; ctx.fill();
+      ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = '9px monospace'; ctx.textAlign = 'center';
+      prof.forEach((q, i) => {
+        const label = i === 0 || i === prof.length - 1 || q.drain;
+        if (label && q.p * pressScale > 4) { ctx.fillStyle = '#c0392b'; ctx.fillText(q.p.toFixed(2) + ' ksf', X(q), Y(q) + 13); }
+      });
+      for (let i = 0; i <= 6; i++) {
+        const xf = B * i / 6;
+        const k = Math.max(1, prof.findIndex((q, j) => j > 0 && q.x >= xf - 1e-9)), a = prof[k - 1], b = prof[k];
+        const pr = b.x - a.x > 0 ? a.p + (b.p - a.p) * (xf - a.x) / (b.x - a.x) : b.p;
+        if (pr * pressScale > 6) { ctx.lineWidth = 1.2; ctx.strokeStyle = ctx.fillStyle = '#c0392b'; arrow(ctx, px(heel + xf), baseY + pr * pressScale * 0.55, px(heel + xf), baseY, 4); }
       }
-
-      // Pressure labels at heel and toe
-      ctx.fillStyle = '#c0392b'; ctx.font = '9px monospace'; ctx.textAlign = 'center';
-      if (upliftH > 4) ctx.fillText((pH/1000).toFixed(2)+' ksf', heelPx, baseY + upliftH + 13);
-      if (upliftT > 4) ctx.fillText(twIntensityLocal.toFixed(2)+' ksf', toePx, baseY + upliftT + 13);
-
-      // Upward arrows sized to local pressure depth
-      const nArr = 6;
-      for (let i = 0; i <= nArr; i++) {
-        const frac = i / nArr;
-        const xp2 = heelPx + (toePx - heelPx) * frac;
-        let arrH;
-        if (p.hasDrain && drainX !== undefined) {
-          const drFrac = (drainX - heel) / B;
-          const upliftD = (pD / 1000) * pressScale;
-          arrH = frac <= drFrac
-            ? upliftH + (upliftD - upliftH) * (frac / (drFrac || 0.001))
-            : upliftD + (upliftT - upliftD) * ((frac - drFrac) / ((1 - drFrac) || 0.001));
-        } else {
-          arrH = upliftH + (upliftT - upliftH) * frac;
-        }
-        if (arrH > 6) {
-          ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 1.2;
-          arrow(ctx, xp2, baseY + arrH * 0.55, xp2, baseY, 4);
-        }
+      if (loads.crack > 0) {
+        ctx.strokeStyle = '#000'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(heelPx, baseY); ctx.lineTo(px(heel + loads.crack), baseY); ctx.stroke();
       }
-
-      // Resultant label
-      const upliftF = loads.vForces.find(f => f.label && f.label.includes('Uplift'));
-      if (upliftF) {
-        const midX = (heelPx + toePx) / 2;
-        const midDepth = (upliftH + upliftT) / 2;
-        ctx.fillStyle = '#c0392b'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center';
-        ctx.fillText('U = ' + Math.abs(upliftF.F).toFixed(2) + ' k/ft', midX, baseY + midDepth * 0.5 + 28);
-        // Area and centroid annotation for uplift trapezoid
-        const centFromHeel = upliftF.arm !== undefined ? (B - upliftF.arm).toFixed(1) : (B / 2).toFixed(1);
-        ctx.font = '8px monospace'; ctx.fillStyle = '#c0392b';
-        ctx.fillText('A=' + Math.abs(upliftF.F).toFixed(2) + ' k/ft  x̄=' + centFromHeel + ' ft', midX, baseY + midDepth * 0.5 + 42);
-      }
+      const upliftF = loads.vForces.find(f => f.label.startsWith('Uplift'));
+      ctx.fillStyle = '#c0392b'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('U = ' + loads.U.toFixed(2) + ' k/ft at ' + (B - upliftF.arm).toFixed(1) + ' ft from heel' + (loads.crack > 0 ? ', crack ' + loads.crack.toFixed(1) + ' ft' : ''),
+        (heelPx + toePx) / 2, H - 8);
       ctx.textAlign = 'left';
     }
   }
@@ -2211,12 +2043,12 @@ function drawLoadDiagram(res) {
       }
     } else {
       ctx.textAlign = 'left';
-      ctx.fillText(label + ' = ' + wedge.F.toFixed(2) + ' k/ft', cx + 5, topY - 8);
+      ctx.fillText(label + ' = ' + wedge.F.toFixed(2) + ' k/ft', cx + 5, topY - 34);
       // Area and centroid annotation
       if (wedge.area !== undefined) {
         ctx.font = '8px monospace';
         const centFromHeel = (wedge.centroid.x - heel).toFixed(1);
-        ctx.fillText('A=' + wedge.area.toFixed(2) + ' ft²  x̄=' + centFromHeel + ' ft', cx + 5, topY - 18);
+        ctx.fillText('A=' + wedge.area.toFixed(2) + ' ft²  x̄=' + centFromHeel + ' ft', cx + 5, topY - 44);
       }
     }
     ctx.textAlign = 'left';
@@ -2229,67 +2061,26 @@ function drawLoadDiagram(res) {
     drawWaterWedge(loads.downstreamWedge, 'WD', '#5599dd', 'rgba(85,153,221,0.22)');
   }
 
-  // === OVERTOPPING NAPPE ===
-  if (loads.isOvertopping && p.inclOvertopping !== false) {
-    const heelX = px(heel), toeX = px(toe);
-    const hwY = py(p.baseElev + hd);
-    const twY = py(p.baseElev + (loads.td || 0));
-    // Build polygon: water surface line from HW to TW, then trace dam top back
-    const damSegs = [];
-    for (let i = 0; i < pts.length; i++) damSegs.push([pts[i], pts[(i + 1) % pts.length]]);
-    const N_draw = 80;
-    const topProfile = [];
-    for (let i = 0; i <= N_draw; i++) {
-      const xr = heel + (toe - heel) * i / N_draw;
-      const waterYr = (p.baseElev + hd) + ((p.baseElev + (loads.td || 0)) - (p.baseElev + hd)) * i / N_draw;
-      let damYr = p.baseElev;
-      for (const [a, b] of damSegs) {
-        const xlo = Math.min(a.x, b.x), xhi = Math.max(a.x, b.x);
-        if (xr < xlo - 1e-9 || xr > xhi + 1e-9) continue;
-        const yr = Math.abs(b.x - a.x) < 1e-9 ? Math.max(a.y, b.y) : a.y + (b.y - a.y) * (xr - a.x) / (b.x - a.x);
-        if (yr > damYr) damYr = yr;
-      }
-      topProfile.push({ xr, waterYr, damYr });
-    }
-    // Fill nappe area (water surface line → dam top profile)
-    ctx.beginPath();
-    ctx.moveTo(heelX, hwY);
-    ctx.lineTo(toeX, twY);
-    for (let i = N_draw; i >= 0; i--) {
-      const tp = topProfile[i];
-      if (Math.max(0, tp.waterYr - tp.damYr) > 0.01) {
-        ctx.lineTo(px(tp.xr), py(tp.damYr));
-      }
-    }
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(85,153,221,0.30)';
-    ctx.fill();
-    // Draw water surface line
-    ctx.beginPath();
-    ctx.moveTo(heelX, hwY);
-    ctx.lineTo(toeX, twY);
-    ctx.strokeStyle = '#1a6cc7'; ctx.lineWidth = 2;
-    ctx.setLineDash([]);
-    ctx.stroke();
-    // Label
-    const nappeF = loads.vForces.find(f => f.label === 'Overtopping Nappe');
-    ctx.font = 'bold 10px monospace'; ctx.fillStyle = '#0055aa';
-    ctx.textAlign = 'center';
-    const midNappeY = (hwY + twY) / 2 - 10;
-    ctx.fillText('NAPPE' + (nappeF ? ' = ' + nappeF.F.toFixed(2) + ' k/ft↓' : ''), (heelX + toeX) / 2, midNappeY);
-    ctx.textAlign = 'left';
+  // === WATER ON CREST (only when it is counted as weight) ===
+  if (loads.crestWater) {
+    const c = loads.crestWater, y1 = py(c.y + c.depth), y2 = py(c.y);
+    ctx.fillStyle = 'rgba(85,153,221,0.35)';
+    ctx.fillRect(px(c.x1), y1, px(c.x2) - px(c.x1), y2 - y1);
   }
 
   // === HW pressure triangle (extends LEFT from heel) ===
   if (hd > 0) {
     const heelX  = px(heel);
     const baseY  = py(p.baseElev);
-    const topY   = py(p.baseElev + hd);           // water surface (zero pressure)
+    const topEl  = Math.min(p.baseElev + hd, loads.topElev);
+    const topY   = py(topEl);
+    const tipW   = (p.waterUW * (p.baseElev + hd - topEl) / 1000) * pressScale; // pressure left at the crest when overtopped
     const triW   = hwIntensity * pressScale;       // pixel width at base = γ×hd × scale
 
     // Triangle: zero at top, max at base
     ctx.beginPath();
-    ctx.moveTo(heelX, topY);                       // tip at waterline
+    ctx.moveTo(heelX, topY);
+    ctx.lineTo(heelX - tipW, topY);
     ctx.lineTo(heelX - triW, baseY);               // max pressure at base
     ctx.lineTo(heelX, baseY);
     ctx.closePath();
@@ -2306,7 +2097,8 @@ function drawLoadDiagram(res) {
     ctx.stroke();
 
     // Resultant arrow at h/3 from base (pressure there = γ × 2h/3, width = 2/3 × triW)
-    const yRes    = py(p.baseElev + hd / 3);
+    const FHW = loads.hForces.find(f => f.label.includes('Headwater'));
+    const yRes    = py(p.baseElev + FHW.arm);
     const resW    = (2 / 3) * triW;   // width of triangle at h/3 from base
     ctx.strokeStyle = '#1a6cc7'; ctx.lineWidth = 2.5;
     ctx.fillStyle   = '#1a6cc7';
@@ -2314,16 +2106,9 @@ function drawLoadDiagram(res) {
 
     // Labels
     ctx.font = 'bold 11px monospace'; ctx.textAlign = 'right';
-    const FHW = loads.hForces.find(f => f.label.includes('Headwater'));
-    if (FHW) ctx.fillText('HW = ' + FHW.F.toFixed(2) + ' k/ft', heelX - resW - 24, yRes - 5);
+    ctx.fillText('HW = ' + FHW.F.toFixed(2) + ' k/ft', heelX - resW - 24, yRes - 5);
     ctx.font = '9px monospace';
     ctx.fillText(hwIntensity.toFixed(2) + ' ksf', heelX - triW - 4, baseY + 12);
-    // Area and centroid annotation (area = resultant in k/ft; centroid elevation from base = hd/3)
-    {
-      const hwForceArea = 0.5 * hwIntensity * hd; // k/ft (force resultant = area of pressure diagram)
-      ctx.font = '8px monospace'; ctx.textAlign = 'right'; ctx.fillStyle = '#1a6cc7';
-      ctx.fillText('A=' + hwForceArea.toFixed(2) + ' k/ft²  x̄=heel', heelX - resW - 24, yRes + 10);
-    }
     ctx.textAlign = 'left';
   }
 
@@ -2353,24 +2138,17 @@ function drawLoadDiagram(res) {
     ctx.stroke();
 
     // Resultant arrow at td/3 from base
-    const yRes = py(p.baseElev + td / 3);
+    const FTW = loads.hForces.find(f => f.label.includes('Tailwater'));
+    const yRes = py(p.baseElev + FTW.arm);
     const resW = (2 / 3) * triW;
     ctx.strokeStyle = '#5599dd'; ctx.lineWidth = 2;
     ctx.fillStyle   = '#5599dd';
     arrow(ctx, toeX + resW + 20, yRes, toeX, yRes, 8);
 
     ctx.font = 'bold 11px monospace'; ctx.textAlign = 'left';
-    const FTW = loads.hForces.find(f => f.label.includes('Tailwater'));
-    if (FTW) ctx.fillText('TW = ' + Math.abs(FTW.F).toFixed(2) + ' k/ft', toeX + resW + 24, yRes - 5);
+    ctx.fillText('TW = ' + Math.abs(FTW.F).toFixed(2) + ' k/ft', toeX + resW + 24, yRes - 5);
     ctx.font = '9px monospace';
     ctx.fillText(twIntensity.toFixed(2) + ' ksf', toeX + triW + 4, baseY + 12);
-    // Area and centroid annotation
-    {
-      const twForceArea = 0.5 * twIntensity * td; // k/ft
-      const twCentXFromHeel = (toe - heel).toFixed(1); // toe is B ft from heel
-      ctx.font = '8px monospace'; ctx.textAlign = 'left'; ctx.fillStyle = '#5599dd';
-      ctx.fillText('A=' + twForceArea.toFixed(2) + ' k/ft²  x̄=toe', toeX + resW + 24, yRes + 10);
-    }
     ctx.textAlign = 'left';
   }
 
@@ -2379,7 +2157,7 @@ function drawLoadDiagram(res) {
   const hwTriW  = hwIntensity * pressScale;
   const isSeismicCase = LOAD_CASES[res.caseKey].seismic;
   const wgIsActive = p.useWestergaard && p.kh > 0 && hd > 0 && isSeismicCase;
-  const wgMaxIntensity = wgIsActive ? 0.726 * p.kh * hwIntensity : 0;
+  const wgMaxIntensity = wgIsActive ? 0.875 * p.kh * hwIntensity : 0;
   const wgMaxW  = wgMaxIntensity * pressScale;
   // leftBoundary: the x-pixel of the furthest-left element of the HW/Westergaard diagrams
   const leftBoundary = px(heel) - Math.max(hwTriW, wgMaxW);
@@ -2404,8 +2182,7 @@ function drawLoadDiagram(res) {
     ctx.strokeStyle = '#7b2fbe'; ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.font = '9px monospace'; ctx.textAlign = 'right'; ctx.fillStyle = '#7b2fbe';
-    ctx.fillText(wgMaxIntensity.toFixed(3) + ' ksf', heelX - wgMaxW - 4, baseY + 24);
-    ctx.fillText('Westergaard', heelX - wgMaxW / 2, topY - 4);
+    ctx.fillText('Westergaard ' + wgMaxIntensity.toFixed(3) + ' ksf', heelX - wgMaxW - 4, baseY + 24);
     ctx.textAlign = 'left';
   }
 
@@ -2460,23 +2237,17 @@ function drawLoadDiagram(res) {
     if (siltF) ctx.fillText('S = ' + siltF.F.toFixed(2) + ' k/ft', heelX - resW - 22, ySilt - 4);
     ctx.font = '9px monospace';
     ctx.fillText('silt EL ' + p.siltUpElev.toFixed(0), heelX - triW - 4, topY + 10);
-    // Area and centroid annotation
-    {
-      const siltArea = 0.5 * siltIntensity * hs; // k/ft
-      ctx.font = '8px monospace'; ctx.textAlign = 'right'; ctx.fillStyle = '#8B6914';
-      ctx.fillText('A=' + siltArea.toFixed(2) + ' k/ft²  x̄=heel', heelX - resW - 22, ySilt + 10);
-    }
     ctx.textAlign = 'left';
   }
-  // Downstream soil build-up (visual passive wedge against the toe)
+  // Downstream soil build-up (at-rest pressure against the toe)
   if (p.hasDownstreamSoil && p.siltDnElev > p.baseElev) {
     const toeX  = px(toe);
     const baseY = py(p.baseElev);
     const hsTop = Math.min(p.siltDnElev, Math.max(...allY));
     const topY  = py(hsTop);
     const hs    = hsTop - p.baseElev;
-    const Kp    = Math.pow(Math.tan((45 + p.siltDnPhi / 2) * Math.PI / 180), 2);
-    const soilIntensity = Kp * p.siltDnUW * hs / 1000;
+    const K0    = 1 - Math.sin(p.siltDnPhi * Math.PI / 180);
+    const soilIntensity = K0 * p.siltDnUW * hs / 1000;
     const triW  = Math.min(soilIntensity * pressScale, B * s * 0.4);
     ctx.beginPath();
     ctx.moveTo(toeX, topY);
@@ -2488,12 +2259,8 @@ function drawLoadDiagram(res) {
     ctx.strokeStyle = '#785a28'; ctx.lineWidth = 1.4; ctx.stroke();
     ctx.fillStyle = '#785a28'; ctx.font = '9px monospace'; ctx.textAlign = 'left';
     ctx.fillText('soil EL ' + p.siltDnElev.toFixed(0), toeX + 4, topY + 10);
-    // Area and centroid annotation
-    {
-      const soilArea = 0.5 * soilIntensity * hs; // k/ft
-      ctx.font = '8px monospace'; ctx.fillStyle = '#785a28';
-      ctx.fillText('A=' + soilArea.toFixed(2) + ' k/ft²  x̄=toe', toeX + 4, topY + 20);
-    }
+    const soilF = loads.hForces.find(f => f.label.startsWith('Downstream Soil'));
+    if (soilF) ctx.fillText('Soil = ' + Math.abs(soilF.F).toFixed(2) + ' k/ft', toeX + 4, topY + 20);
     ctx.textAlign = 'left';
   }
 
@@ -2586,7 +2353,7 @@ function drawLoadDiagram(res) {
   ctx.textAlign = 'left';
 
   // === CUTOFF WALL symbol at heel ===
-  if (p.hasCutoff && loads.upliftPressures.hasCutoff) {
+  if (p.hasCutoff && p.cutoffEff > 0) {
     const heelX = px(heel);
     const baseY = py(p.baseElev);
     const cwDepth = Math.min(s * 8, 40); // visual depth below base
@@ -2605,10 +2372,8 @@ function drawLoadDiagram(res) {
       ctx.lineTo(heelX - 7, y + 6);
       ctx.stroke();
     }
-    // Reduced pH label on uplift diagram
-    const upliftH_eff = (loads.upliftPressures.pH / 1000) * (hwIntensity > 0 ? (B * s * 0.42) / hwIntensity : 40);
     ctx.fillStyle = '#5a2d00'; ctx.font = 'bold 9px monospace'; ctx.textAlign = 'left';
-    ctx.fillText('Cutoff E=' + (p.cutoffEff * 100).toFixed(0) + '%', heelX + 4, baseY + cwDepth + 12);
+    ctx.fillText('Cutoff E=' + (p.cutoffEff * 100).toFixed(0) + '%' + (loads.crack > 0 ? ' (lost to crack)' : ''), heelX + 4, baseY + cwDepth + 12);
     ctx.textAlign = 'left';
   }
 
@@ -2619,6 +2384,7 @@ function drawLoadDiagram(res) {
 // === PAN SUPPORT FOR LOAD CANVAS ===
 function togglePan() {
   state.panMode = !state.panMode;
+  document.getElementById('loadCanvas').style.touchAction = state.panMode ? 'none' : '';
   const btn = document.getElementById('panBtn');
   const lc = document.getElementById('loadCanvas');
   if (state.panMode) {
@@ -2636,21 +2402,22 @@ function resetPan() {
 }
 function initLoadCanvasPan() {
   const lc = document.getElementById('loadCanvas');
-  lc.addEventListener('mousedown', e => {
+  lc.addEventListener('pointerdown', e => {
     if (!state.panMode) return;
     state.panDragging = true;
+    lc.setPointerCapture(e.pointerId);
     state.panStart = { x: e.clientX - state.panOffset.x, y: e.clientY - state.panOffset.y };
     lc.style.cursor = 'grabbing';
   });
-  lc.addEventListener('mousemove', e => {
+  lc.addEventListener('pointermove', e => {
     if (!state.panMode || !state.panDragging) return;
     state.panOffset.x = e.clientX - state.panStart.x;
     state.panOffset.y = e.clientY - state.panStart.y;
     const _pr = state.results?.[state.activeResultTab] || state.results?.['usual'];
     if (_pr) { drawLoadDiagram(_pr); renderLoadTable(_pr); }
   });
-  lc.addEventListener('mouseup', () => { state.panDragging = false; if (state.panMode) document.getElementById('loadCanvas').style.cursor = 'grab'; });
-  lc.addEventListener('mouseleave', () => { state.panDragging = false; });
+  lc.addEventListener('pointerup', () => { state.panDragging = false; if (state.panMode) document.getElementById('loadCanvas').style.cursor = 'grab'; });
+  lc.addEventListener('pointercancel', () => { state.panDragging = false; });
 }
 
 // === FIGURE GRID + SCALE LEGEND (#13) ===
@@ -2723,10 +2490,10 @@ function renderLoadTable(res) {
   const el = document.getElementById('loadTableContent');
 
   const vRows = loads.vForces.map(f =>
-    `<tr><td>${f.label}</td><td class="td-mono">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td class="td-mono">${f.arm.toFixed(2)}</td><td class="td-mono">${f.moment.toFixed(2)}</td><td style="color:#888;font-size:11px">${f.note}</td></tr>`
+    `<tr><td>${esc(f.label)}</td><td class="td-mono">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td class="td-mono">${f.arm.toFixed(2)}</td><td class="td-mono">${f.moment.toFixed(2)}</td><td style="color:#888;font-size:11px">${esc(f.note)}</td></tr>`
   ).join('');
   const hRows = loads.hForces.map(f =>
-    `<tr><td>${f.label}</td><td class="td-mono">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td class="td-mono">${f.arm.toFixed(2)}</td><td class="td-mono">${f.moment.toFixed(2)}</td><td style="color:#888;font-size:11px">${f.note}</td></tr>`
+    `<tr><td>${esc(f.label)}</td><td class="td-mono">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td class="td-mono">${f.arm.toFixed(2)}</td><td class="td-mono">${f.moment.toFixed(2)}</td><td style="color:#888;font-size:11px">${esc(f.note)}</td></tr>`
   ).join('');
 
   el.innerHTML = `
@@ -2753,195 +2520,116 @@ function renderLoadTable(res) {
 }
 
 // === RESULTS TAB ===
-function selResultCase(i, btn) {
-  btn.parentNode.querySelectorAll('.ctab').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  showResultCase(i);
-}
+function selResultCase(i) { selLoadCase(i); }
 
 function showResultCase(idx) {
-  if (!state.analysisRan) return;
-  const caseKeys = ['usual', 'flood', 'seismic', 'extreme'];
-  const key = caseKeys[idx];
-  const res = state.results[key];
-  if (!res) return;
-  renderResultArea(res);
+  const res = state.results[CASE_KEYS[idx]];
+  if (state.analysisRan && res) renderResultArea(res);
 }
 
+const VERDICT = {
+  pass: { cls: 'banner-pass', text: '✓ ALL CHECKS PASS', short: 'PASS', color: '#1a7a3a' },
+  fail: { cls: 'banner-fail', text: '✗ ONE OR MORE CHECKS FAIL', short: 'FAIL', color: '#c0392b' },
+  info: { cls: 'banner-info', text: 'INFORMATION ONLY: NO CODE LIMIT APPLIES', short: 'INFO', color: '#0c447c' }
+};
+const fmtNum = (v, d) => v === Infinity ? '∞' : isFinite(v) ? v.toFixed(d) : 'n/a';
+const CODE_NAMES = { ferc: 'FERC Chapter 3', usace: 'USACE EM 1110-2-2100' };
+
 function renderResultArea(res) {
-  const { stability: st, loads, p, caseKey } = res;
-  const code = p.designCode;
-  const crit = CRITERIA[code][caseKey];
+  const { stability: st, loads, p, caseKey, ev, warns } = res;
   const lc = LOAD_CASES[caseKey];
-
-  const fs_ok = st.FS_slide >= crit.fs_slide;
-  const ot_ok = crit.fs_overturn === null ? true : st.FS_OT >= crit.fs_overturn;
-  const res_ok = crit.resultant === 'middle_third' ? st.inMiddleThird :
-                 crit.resultant === 'middle_half'  ? st.inMiddleHalf :
-                 st.onBase;
-  const heel_ok = st.sigma_heel >= -1;
-  const allOk = fs_ok && ot_ok && res_ok && heel_ok;
-
-  const fmtFS = v => isFinite(v) ? v.toFixed(2) : '&#8734;';
-  const badge = ok => ok ? '<span class="badge b-ok">PASS</span>' : '<span class="badge b-fail">FAIL</span>';
-
-  const resultantLabel = crit.resultant === 'middle_third' ? `Middle third (e &le; B/6 = ${(st.B/6).toFixed(2)} ft)` :
-                         crit.resultant === 'middle_half'  ? `Middle half (e &le; B/4 = ${(st.B/4).toFixed(2)} ft)` :
-                         `On base (0 &le; x_R &le; B)`;
-  const resultantStatus = crit.resultant === 'middle_third' ? st.inMiddleThird :
-                          crit.resultant === 'middle_half'  ? st.inMiddleHalf :
-                          st.onBase;
-
-  const hw_key = lc.hwKey, tw_key = lc.twKey;
-  const hw = p[hw_key], tw = p[tw_key];
-
+  const badge = ok => ok === null ? '<span class="badge b-neutral">INFO</span>' : ok ? '<span class="badge b-ok">PASS</span>' : '<span class="badge b-fail">FAIL</span>';
+  const tone = ok => ok === null ? '' : ok ? 'ok' : 'fail';
+  const notes = [...warns, ...ev.notes];
+  const cracked = st.L < st.B - 1e-6;
   document.getElementById('resultArea').innerHTML = `
     <div class="card">
-      <div class="card-title">${LOAD_CASES[caseKey].label}</div>
+      <div class="card-title">${lc.label}</div>
       <div class="note" style="margin-bottom:12px">
-        HW = ${hw.toFixed(1)} ft &nbsp;|&nbsp; TW = ${tw.toFixed(1)} ft &nbsp;|&nbsp;
-        ${lc.seismic ? `Seismic k&#x2095; = ${p.kh}` : 'No seismic'} &nbsp;|&nbsp;
-        Code: ${code.toUpperCase()} &nbsp;|&nbsp; B = ${st.B.toFixed(2)} ft
+        HW = EL ${p[lc.hwKey].toFixed(1)} ft &nbsp;|&nbsp; TW = EL ${p[lc.twKey].toFixed(1)} ft &nbsp;|&nbsp;
+        ${lc.seismic ? `k&#x2095; = ${p.kh}, k&#x1D65; = ${p.kv}` : 'No seismic'} &nbsp;|&nbsp;
+        ${CODE_NAMES[p.designCode]} (${ev.cls}) &nbsp;|&nbsp; B = ${st.B.toFixed(2)} ft
       </div>
-
-      <div class="${allOk ? 'banner-pass' : 'banner-fail'} result-banner">
-        ${allOk ? '&#10003; ALL CHECKS PASS' : '&#10007; ONE OR MORE CHECKS FAIL'}
-      </div>
-
+      <div class="${VERDICT[ev.verdict].cls} result-banner">${VERDICT[ev.verdict].text}</div>
+      ${notes.length ? `<div class="sbar s-warn">${notes.map(esc).join('<br>')}</div>` : ''}
       <div class="metrics" style="grid-template-columns:repeat(3,1fr)">
-        <div class="metric">
-          <div class="mlabel">Sliding FS</div>
-          <div class="mval ${fs_ok ? 'ok' : 'fail'}">${fmtFS(st.FS_slide)}</div>
-          <div class="note">req &ge; ${crit.fs_slide}</div>
-        </div>
-        <div class="metric">
-          <div class="mlabel">Overturning Mr/Mo</div>
-          <div class="mval ${ot_ok ? 'ok' : 'fail'}">${crit.fs_overturn ? fmtFS(st.FS_OT) : 'N/A'}</div>
-          <div class="note">${crit.fs_overturn ? `req &ge; ${crit.fs_overturn}` : 'Not required by code'}</div>
-        </div>
-        <div class="metric">
-          <div class="mlabel">Eccentricity e</div>
-          <div class="mval ${resultantStatus ? 'ok' : 'fail'}">${st.e.toFixed(2)} ft</div>
-          <div class="note">B/6 = ${(st.B/6).toFixed(2)} ft</div>
-        </div>
+        <div class="metric"><div class="mlabel">Sliding FS</div>
+          <div class="mval ${tone(ev.checks[0].ok)}">${fmtNum(st.FS_slide, 2)}</div>
+          <div class="note">${ev.req === null ? 'no code limit' : 'req &ge; ' + ev.req.toFixed(2)}</div></div>
+        <div class="metric"><div class="mlabel">Base in compression</div>
+          <div class="mval ${tone(ev.checks[1].ok)}">${(100 * st.contact).toFixed(0)}%</div>
+          <div class="note">${loads.unstable ? 'unstable' : 'crack ' + loads.crack.toFixed(1) + ' ft'}</div></div>
+        <div class="metric"><div class="mlabel">Resultant from toe</div>
+          <div class="mval ${tone(ev.checks[1].ok)}">${st.x_R.toFixed(1)} ft</div>
+          <div class="note">middle third: ${(st.B / 3).toFixed(1)} to ${(2 * st.B / 3).toFixed(1)} ft</div></div>
       </div>
-
       <div style="overflow-x:auto;margin-bottom:12px">
         <table>
-          <thead><tr><th>Check</th><th>Value</th><th>Required</th><th>Status</th></tr></thead>
+          <thead><tr><th>Check</th><th>Value</th><th>Required</th><th>Status</th><th>Source</th></tr></thead>
           <tbody>
-            <tr>
-              <td>Sliding FS = (&#931;V&#183;tan&phi; + c&#183;B) / &#931;H</td>
-              <td class="td-mono">${fmtFS(st.FS_slide)}</td>
-              <td>&ge; ${crit.fs_slide}</td>
-              <td>${badge(fs_ok)}</td>
-            </tr>
-            <tr>
-              <td>Overturning FS (Mr / Mo)</td>
-              <td class="td-mono">${crit.fs_overturn ? fmtFS(st.FS_OT) : '—'}</td>
-              <td>${crit.fs_overturn ? `&ge; ${crit.fs_overturn}` : 'N/A'}</td>
-              <td>${crit.fs_overturn ? badge(ot_ok) : '<span class="badge b-neutral">N/A</span>'}</td>
-            </tr>
-            <tr>
-              <td>Eccentricity e = B/2 - x&#x1D479;</td>
-              <td class="td-mono">${st.e.toFixed(3)} ft</td>
-              <td>${resultantLabel}</td>
-              <td>${badge(resultantStatus)}</td>
-            </tr>
-            <tr>
-              <td>Resultant location x&#x1D479; from toe</td>
-              <td class="td-mono">${st.x_R.toFixed(3)} ft</td>
-              <td>0 &le; x&#x1D479; &le; B = ${st.B.toFixed(2)} ft</td>
-              <td>${badge(st.onBase)}</td>
-            </tr>
-            <tr>
-              <td>Heel pressure &sigma;&#x2095;</td>
-              <td class="td-mono">${st.sigma_heel.toFixed(0)} psf</td>
-              <td>&ge; 0 (no tension)</td>
-              <td>${badge(!st.tension)}</td>
-            </tr>
-            <tr>
-              <td>Toe pressure &sigma;&#x1D461;</td>
-              <td class="td-mono">${st.sigma_toe.toFixed(0)} psf</td>
-              <td>&le; q&#x2090;&#x2097;&#x2097;&#x2092;&#x1D464;</td>
-              <td><span class="badge b-neutral">Check vs soil</span></td>
-            </tr>
+            ${ev.checks.map(c => `<tr><td>${esc(c.name)}</td><td class="td-mono">${esc(c.value)}</td><td>${esc(c.req)}</td><td>${badge(c.ok)}</td><td style="color:#888;font-size:11px">${esc(c.src)}</td></tr>`).join('')}
+            <tr><td>Eccentricity e = B/2 &minus; x_R</td><td class="td-mono">${st.e.toFixed(2)} ft</td><td>B/6 = ${(st.B / 6).toFixed(2)} ft</td><td>${badge(null)}</td><td></td></tr>
+            <tr><td>Heel / toe effective pressure</td><td class="td-mono">${fmtNum(st.sigma_heel, 0)} / ${fmtNum(st.sigma_toe, 0)} psf</td><td></td><td>${badge(null)}</td><td></td></tr>
+            <tr><td>Mr / Mo (overturning ratio)</td><td class="td-mono">${fmtNum(st.FS_OT, 2)}</td><td>Not a code criterion</td><td>${badge(null)}</td><td style="color:#888;font-size:11px">FERC Ch. 3 Table 2 note 3 says not to use it</td></tr>
           </tbody>
         </table>
       </div>
-
-      <div class="collapsible-header" onclick="this.nextElementSibling.classList.toggle('open')">
-        &#9660; Formulas &amp; Intermediate Values
-      </div>
+      <div class="collapsible-header" onclick="this.nextElementSibling.classList.toggle('open')">&#9660; Formulas &amp; Intermediate Values</div>
       <div class="collapsible-body">
         <div style="font-size:12px;line-height:2;font-family:monospace;background:#f8f9fb;padding:10px;border-radius:6px;margin-top:6px">
-          N = &#931;V = ${st.N.toFixed(3)} k/ft (net vertical incl. uplift)<br>
-          &#931;H = ${st.H_drive.toFixed(3)} k/ft (driving horizontal)<br>
-          Friction resistance = N &middot; tan(${p.phi}&deg;) = ${st.frictionR.toFixed(3)} k/ft<br>
-          Cohesion resistance = c &middot; B = ${st.cohesionR.toFixed(3)} k/ft<br>
-          FS&#x209B;&#x2097;&#x2090;&#x2D; = (${st.frictionR.toFixed(3)} + ${st.cohesionR.toFixed(3)}) / ${st.H_drive.toFixed(3)} = ${fmtFS(st.FS_slide)}<br>
-          Mr (resisting) = ${st.Mr.toFixed(2)} k&#xB7;ft/ft<br>
-          Mo (overturning) = ${st.Mo.toFixed(2)} k&#xB7;ft/ft<br>
-          FS&#x2092;&#x1D413; = Mr/Mo = ${fmtFS(st.FS_OT)}<br>
-          x&#x1D479; from toe = (Mr - Mo) / N = ${st.x_R.toFixed(3)} ft<br>
-          e = B/2 - x&#x1D479; = ${(st.B/2).toFixed(3)} - ${st.x_R.toFixed(3)} = ${st.e.toFixed(3)} ft<br>
-          &sigma;&#x1D461;&#x2092;&#x2091; = N/B &middot; (1 + 6e/B) = ${st.sigma_toe.toFixed(0)} psf<br>
-          &sigma;&#x2095;&#x2091;&#x2091;&#x2097; = N/B &middot; (1 - 6e/B) = ${st.sigma_heel.toFixed(0)} psf
+          N = &#931;V = ${st.N.toFixed(3)} k/ft (net of uplift ${loads.U.toFixed(3)})<br>
+          &#931;H = ${st.H_drive.toFixed(3)} k/ft${loads.sumH < 0 ? ' (acting upstream)' : ''}<br>
+          Crack length T = ${loads.crack.toFixed(3)} ft; length in compression L = ${st.L.toFixed(3)} ft<br>
+          Friction = N&middot;tan(${p.phi}&deg;) = ${st.frictionR.toFixed(3)} k/ft<br>
+          Cohesion = c&middot;L = ${st.cohesionR.toFixed(3)} k/ft${p.useCohesion ? '' : ' (not used)'}<br>
+          Sliding FS = (${st.frictionR.toFixed(3)} + ${st.cohesionR.toFixed(3)}) / ${st.H_drive.toFixed(3)} = ${fmtNum(st.FS_slide, 3)}<br>
+          &#931;M about toe = ${loads.sumMV.toFixed(2)} &minus; ${loads.sumMH.toFixed(2)} = ${(loads.sumMV - loads.sumMH).toFixed(2)} k&middot;ft/ft<br>
+          x_R = &#931;M / N = ${st.x_R.toFixed(3)} ft; e = ${st.e.toFixed(3)} ft<br>
+          ${st.onBase ? (Math.abs(st.e) > st.B / 6 && cracked ? `&sigma;max = 2N / (3a) = ${Math.max(st.sigma_toe, st.sigma_heel).toFixed(0)} psf, a = resultant to nearest edge`
+            : `&sigma;toe, &sigma;heel = N/B&middot;(1 &plusmn; 6e/B) = ${st.sigma_toe.toFixed(0)}, ${st.sigma_heel.toFixed(0)} psf`) : 'Resultant is outside the base'}
         </div>
       </div>
     </div>
-    <div class="note">Preliminary screening only. A licensed professional engineer must verify all results.</div>
-  `;
+    <div class="note">Preliminary screening only. A licensed professional engineer must verify all results.</div>`;
 }
 
 // === CSV EXPORT ===
 function exportCSV() {
   if (!state.analysisRan) { alert('Run analysis first.'); return; }
-  const caseKeys = ['usual', 'flood', 'seismic', 'extreme'];
-  const rows = [['Case', 'Sliding FS', 'Req FS Slide', 'OT Mr/Mo', 'Eccentricity ft', 'B/6 ft', 'In Middle Third', 'x_R ft', 'Heel Pressure psf', 'Toe Pressure psf', 'Tension', 'N k/ft', 'H k/ft']];
-  caseKeys.forEach(key => {
-    const res = state.results[key];
-    if (!res) return;
-    const { stability: st, p } = res;
-    const crit = CRITERIA[p.designCode][key];
-    rows.push([
-      LOAD_CASES[key].label,
-      isFinite(st.FS_slide) ? st.FS_slide.toFixed(3) : 'Inf',
-      crit.fs_slide,
-      isFinite(st.FS_OT) ? st.FS_OT.toFixed(3) : 'Inf',
-      st.e.toFixed(3),
-      (st.B / 6).toFixed(3),
-      st.inMiddleThird ? 'Yes' : 'No',
-      st.x_R.toFixed(3),
-      st.sigma_heel.toFixed(0),
-      st.sigma_toe.toFixed(0),
-      st.tension ? 'Yes' : 'No',
-      st.N.toFixed(3),
-      st.H_drive.toFixed(3)
-    ]);
+  if (!runAnalysis()) return; // pick up any input changes
+  const q = v => /[",\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v;
+  const rows = [['Case', 'Code', 'Class', 'Verdict', 'Sliding FS', 'Req FS Slide', 'Criterion', 'Flotation FS', 'Base in compression %', 'Crack length ft', 'Eccentricity ft', 'B/6 ft', 'x_R from toe ft', 'Heel psf', 'Toe psf', 'Mr/Mo (info)', 'N k/ft', 'H k/ft', 'Uplift k/ft', 'Notes']];
+  CASE_KEYS.forEach(key => {
+    const { stability: st, loads, p, ev } = state.results[key];
+    rows.push([LOAD_CASES[key].label, CODE_NAMES[p.designCode], ev.cls, VERDICT[ev.verdict].short,
+      fmtNum(st.FS_slide, 3), ev.req === null ? 'none' : ev.req, ev.src, fmtNum(st.FS_float, 3), (100 * st.contact).toFixed(1),
+      loads.crack.toFixed(3), st.e.toFixed(3), (st.B / 6).toFixed(3), st.x_R.toFixed(3), fmtNum(st.sigma_heel, 0), fmtNum(st.sigma_toe, 0),
+      fmtNum(st.FS_OT, 3), st.N.toFixed(3), st.H_drive.toFixed(3), loads.U.toFixed(3), ev.notes.join(' ')]);
   });
-  const csv = rows.map(r => r.join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
-  a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv);
-  a.download = 'DamStab_results.csv';
-  a.click();
+  a.href = url; a.download = 'DamStab_results.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // === REPORT GENERATION ===
 function generateReport() {
   if (!state.analysisRan) { alert('Run analysis first, then generate the report.'); return; }
-  const projName = document.getElementById('projName').value || 'Dam Stability Analysis';
-  const engName = document.getElementById('engName').value || '';
-  const reportDate = document.getElementById('reportDate').value || new Date().toLocaleDateString();
-  const projNum = document.getElementById('projNum').value || '';
-  const notes = document.getElementById('reportNotes').value || '';
-  const p = getParams();
+  if (!runAnalysis()) return; // report always matches the current inputs
+  const val = id => esc(document.getElementById(id).value);
+  const projName = val('projName') || 'Dam Stability Analysis';
+  const engName = val('engName');
+  const reportDate = val('reportDate') || new Date().toLocaleDateString();
+  const projNum = val('projNum');
+  const notes = val('reportNotes').replace(/\n/g, '<br>');
+  const p = state.results.usual.p;
   const caseKeys = ['usual', 'flood', 'seismic', 'extreme'].filter(k => {
     const el = document.getElementById('rpt_' + k);
     return el ? el.checked : true;
   });
   if (caseKeys.length === 0) { alert('Select at least one load case to include.'); return; }
 
+  state.panOffset = { x: 0, y: 0 };
   // Capture geometry figure
   updateGeoFig();
   const geoFigImg = document.getElementById('geoFigCanvas').toDataURL();
@@ -2965,10 +2653,10 @@ function generateReport() {
     if (!res) return;
     const { loads } = res;
     const vRowsRpt = loads.vForces.map(f =>
-      `<tr><td>${f.label}</td><td style="font-family:monospace;text-align:right">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.arm.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.moment.toFixed(2)}</td></tr>`
+      `<tr><td>${esc(f.label)}</td><td style="font-family:monospace;text-align:right">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.arm.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.moment.toFixed(2)}</td></tr>`
     ).join('');
     const hRowsRpt = loads.hForces.map(f =>
-      `<tr><td>${f.label}</td><td style="font-family:monospace;text-align:right">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.arm.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.moment.toFixed(2)}</td></tr>`
+      `<tr><td>${esc(f.label)}</td><td style="font-family:monospace;text-align:right">${f.F >= 0 ? '+' : ''}${f.F.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.arm.toFixed(2)}</td><td style="font-family:monospace;text-align:right">${f.moment.toFixed(2)}</td></tr>`
     ).join('');
     loadTablesHtml += `
 <div class="section" style="page-break-inside:avoid;margin-bottom:18pt">
@@ -2990,34 +2678,24 @@ function generateReport() {
 </div>`;
   });
 
-  let resultRows = '';
-  caseKeys.forEach(key => {
-    const res = state.results[key];
-    if (!res) return;
-    const { stability: st } = res;
-    const crit = CRITERIA[p.designCode][key];
-    const fsOk = st.FS_slide >= crit.fs_slide;
-    resultRows += `<tr>
-      <td>${LOAD_CASES[key].label}</td>
-      <td style="font-family:monospace">${isFinite(st.FS_slide) ? st.FS_slide.toFixed(2) : '&infin;'}</td>
-      <td>&ge; ${crit.fs_slide}</td>
-      <td style="color:${fsOk ? '#1a7a3a' : '#c0392b'};font-weight:600">${fsOk ? 'PASS' : 'FAIL'}</td>
-      <td style="font-family:monospace">${isFinite(st.FS_OT) ? st.FS_OT.toFixed(2) : '&infin;'}</td>
-      <td style="font-family:monospace">${st.e.toFixed(2)}</td>
-      <td>${st.inMiddleThird ? 'Yes' : 'No'}</td>
-      <td style="font-family:monospace">${st.sigma_heel.toFixed(0)}</td>
-      <td style="font-family:monospace">${st.sigma_toe.toFixed(0)}</td>
-      <td style="color:${st.tension ? '#c0392b' : '#1a7a3a'}">${st.tension ? 'YES' : 'No'}</td>
-    </tr>`;
-  });
+  const td = (v, style = '') => `<td style="${style}">${v}</td>`, mono = 'font-family:monospace';
+  const resultRows = caseKeys.map(key => {
+    const { stability: st, loads, ev } = state.results[key], v = VERDICT[ev.verdict];
+    return '<tr>' + td(LOAD_CASES[key].label) + td(fmtNum(st.FS_slide, 2), mono) + td(ev.req === null ? 'none' : '&ge; ' + ev.req.toFixed(2)) +
+      td((100 * st.contact).toFixed(0) + '%', mono) + td(loads.unstable ? 'unstable' : loads.crack.toFixed(1), mono) + td(st.x_R.toFixed(1), mono) +
+      td(fmtNum(st.FS_float, 2), mono) + td(fmtNum(st.sigma_heel, 0), mono) + td(fmtNum(st.sigma_toe, 0), mono) +
+      td(v.short, `font-weight:700;color:${v.color}`) + '</tr>';
+  }).join('');
+  const checkRows = caseKeys.map(key => state.results[key].ev.checks.map((c, i, all) => '<tr>' +
+    (i === 0 ? `<td rowspan="${all.length}">${LOAD_CASES[key].label}</td>` : '') + td(esc(c.name)) + td(esc(c.value), mono) + td(esc(c.req)) +
+    td(c.ok === null ? 'INFO' : c.ok ? 'PASS' : 'FAIL', `font-weight:600;color:${c.ok === null ? '#0c447c' : c.ok ? '#1a7a3a' : '#c0392b'}`) + td(esc(c.src)) + '</tr>').join('')).join('');
+  const noteItems = [...state.results.usual.warns.map(esc), ...caseKeys.flatMap(key => state.results[key].ev.notes.map(n => `<strong>${LOAD_CASES[key].label}:</strong> ${esc(n)}`))]
+    .map(n => `<li>${n}</li>`).join('');
 
-  const allPass = caseKeys.every(key => {
-    const res = state.results[key];
-    if (!res) return true;
-    const { stability: st } = res;
-    const crit = CRITERIA[p.designCode][key];
-    return st.FS_slide >= crit.fs_slide && (!crit.fs_overturn || st.FS_OT >= crit.fs_overturn);
-  });
+  const scoredKeys = caseKeys.filter(k => state.results[k].ev.verdict !== 'info');
+  const infoKeys = caseKeys.filter(k => state.results[k].ev.verdict === 'info');
+  const names = ks => ks.map(k => LOAD_CASES[k].label).join(', ');
+  const allPass = scoredKeys.length > 0 && scoredKeys.every(k => state.results[k].ev.verdict === 'pass');
 
   const nodeTableRows = state.realNodes.map((n, i) =>
     `<tr><td>${i + 1}</td><td style="font-family:monospace">${n.x.toFixed(3)}</td><td style="font-family:monospace">${n.y.toFixed(3)}</td></tr>`
@@ -3056,7 +2734,7 @@ img{max-width:100%;border:1pt solid #ccc;border-radius:4pt;margin:8pt 0}
     <tr><td>Project Number:</td><td>${projNum || '—'}</td></tr>
     <tr><td>Engineer:</td><td>${engName || '—'}</td></tr>
     <tr><td>Date:</td><td>${reportDate}</td></tr>
-    <tr><td>Design Code:</td><td>${p.designCode.toUpperCase()}</td></tr>
+    <tr><td>Design Code:</td><td>${CODE_NAMES[p.designCode]}</td></tr>
   </table>
   ${notes ? `<p style="margin-top:16pt;font-style:italic;color:#555">${notes}</p>` : ''}
 </div>
@@ -3091,7 +2769,17 @@ img{max-width:100%;border:1pt solid #ccc;border-radius:4pt;margin:8pt 0}
       <tr><td>Cutoff Wall (Upstream)</td><td>${p.hasCutoff ? 'Yes' : 'No'}</td><td></td></tr>
       <tr><td>Cutoff Efficiency</td><td>${p.hasCutoff ? p.cutoffEff : '—'}</td><td>—</td></tr>
       <tr><td>Seismic Coeff k&#x2095;</td><td>${p.kh}</td><td>—</td></tr>
-      <tr><td>Design Code</td><td>${p.designCode.toUpperCase()}</td><td></td></tr>
+      <tr><td>Seismic Coeff k&#x1D65; (upward)</td><td>${p.kv}</td><td></td></tr>
+      <tr><td>Westergaard Hydrodynamic</td><td>${p.useWestergaard ? 'Yes' : 'No'}</td><td></td></tr>
+      <tr><td>Ice Thrust (normal pool cases)</td><td>${p.hasIce ? p.iceLoad + ' at EL ' + (p.iceElev ?? p.hwNormal) : 'None'}</td><td>k/ft</td></tr>
+      <tr><td>Upstream Silt</td><td>${p.hasUpstreamSilt ? `EL ${p.siltUpElev}, ${p.siltUpUW} pcf, φ ${p.siltUpPhi}°` : 'None'}</td><td></td></tr>
+      <tr><td>Downstream Soil</td><td>${p.hasDownstreamSoil ? `EL ${p.siltDnElev}, ${p.siltDnUW} pcf, φ ${p.siltDnPhi}°` : 'None'}</td><td></td></tr>
+      <tr><td>Water weight counted</td><td>Upstream face: ${p.inclUpstreamWater ? 'Yes' : 'No'}; downstream face: ${p.inclDownstreamWater ? 'Yes' : 'No'}; crest: ${p.inclOvertopping ? 'Yes' : 'No'}</td><td></td></tr>
+      <tr><td>Concrete weight</td><td>${p.overrideConc ? 'Manual override' : 'From geometry'}</td><td></td></tr>
+      <tr><td>Foundation Type</td><td>${p.foundationType}</td><td></td></tr>
+      <tr><td>Allowable Bearing</td><td>${p.qAllow > 0 ? p.qAllow : 'Not checked'}</td><td>psf</td></tr>
+      <tr><td>Criteria basis</td><td>${p.designCode === 'ferc' ? `Hazard: ${p.hazard === 'high' ? 'high or significant' : 'low'}` : `${p.structClass} structure, ${p.siteInfo} site information, normal pool earthquake ${p.eqClass}, site-specific motion: ${p.eqSiteSpecific ? 'yes' : 'no'}`}; flood is PMF: ${p.floodIsPMF ? 'yes' : 'no'}</td><td></td></tr>
+      <tr><td>Design Code</td><td>${CODE_NAMES[p.designCode]}</td><td></td></tr>
     </tbody>
   </table>
 </div>
@@ -3110,21 +2798,24 @@ ${['usual','flood','seismic','extreme'].filter(k => loadImgs[k]).map(k => `
 <div class="section">
   <table>
     <thead><tr>
-      <th>Load Case</th><th>Sliding FS</th><th>Required</th><th>Status</th>
-      <th>OT Mr/Mo</th><th>Eccent. (ft)</th><th>Mid-Third</th>
-      <th>Heel (psf)</th><th>Toe (psf)</th><th>Tension</th>
+      <th>Load Case</th><th>Sliding FS</th><th>Required</th><th>Base in compr.</th><th>Crack (ft)</th>
+      <th>x_R from toe (ft)</th><th>Flotation FS</th><th>Heel (psf)</th><th>Toe (psf)</th><th>Status</th>
     </tr></thead>
     <tbody>${resultRows}</tbody>
   </table>
-  <p style="margin-top:10pt;font-size:11pt;font-weight:700;color:${allPass ? '#1a7a3a' : '#c0392b'}">
-    Overall: ${allPass ? 'ALL CHECKS PASS' : 'ONE OR MORE CHECKS FAIL — Review required'}
+  <p style="margin-top:10pt;font-size:11pt;font-weight:700;color:${!scoredKeys.length ? '#0c447c' : allPass ? '#1a7a3a' : '#c0392b'}">
+    Overall: ${!scoredKeys.length ? 'NO CODE CHECKS APPLY TO THE SELECTED CASES' : allPass ? 'ALL CODE CHECKS PASS' : 'ONE OR MORE CHECKS FAIL: review required'}
   </p>
+  <h3>Checks and criteria</h3>
+  <table style="font-size:9pt"><thead><tr><th>Load Case</th><th>Check</th><th>Value</th><th>Required</th><th>Status</th><th>Source</th></tr></thead><tbody>${checkRows}</tbody></table>
+  ${noteItems ? `<h3>Analysis notes</h3><ul style="margin-left:18pt;font-size:10pt;line-height:1.5">${noteItems}</ul>` : ''}
 </div>
 
 <h2>6. Conclusion</h2>
 <div class="section">
-  <p>This preliminary stability analysis was performed for a concrete gravity dam section per ${p.designCode.toUpperCase()}. The geometry was defined by ${state.realNodes.length} nodes with a base width of ${state.results['usual']?.loads.B.toFixed(1) || '—'} ft.</p>
-  <p>Under the four standard load cases (Usual, Flood, Seismic, Extreme), the dam section ${allPass ? 'meets all required stability criteria' : 'does not meet all required stability criteria and requires design revision'}.</p>
+  <p>This preliminary stability analysis was performed for a concrete gravity dam section per ${CODE_NAMES[p.designCode]}. The geometry was defined by ${state.realNodes.length} nodes with a base width of ${state.results['usual']?.loads.B.toFixed(1) || '—'} ft.</p>
+  ${scoredKeys.length ? `<p>For the cases checked against the code (${names(scoredKeys)}), the section ${allPass ? 'meets' : 'does not meet'} the criteria listed above.</p>` : ''}
+  ${infoKeys.length ? `<p>${names(infoKeys)}: reported for information only and not part of this conclusion.</p>` : ''}
   ${notes ? `<p><em>Notes: ${notes}</em></p>` : ''}
 </div>
 
@@ -3145,6 +2836,7 @@ ${['usual','flood','seismic','extreme'].filter(k => loadImgs[k]).map(k => `
 </body></html>`;
 
   const w = window.open('', '_blank');
+  if (!w) { alert('The browser blocked the report window. Allow pop-ups for this site and try again.'); return; }
   w.document.write(html);
   w.document.close();
 }
@@ -3166,7 +2858,9 @@ const SAVED_INPUT_IDS = [
   'hasDrain','drainDist','drainEff','hasCutoff','cutoffEff','hasUpstreamSilt','siltUpElev','siltUpUW','siltUpPhi',
   'hasDownstreamSoil','siltDnElev','siltDnUW','siltDnPhi','kh','kv','useWestergaard',
   'hasIce','iceLoad','iceElev','overrideConc','manWeight','manCgX','manCgY',
-  'projName','engName','reportDate','projNum','reportNotes','scaleVal','unitSel','geoBaseElev'
+  'projName','engName','reportDate','projNum','reportNotes','scaleVal','unitSel','geoBaseElev',
+  'inclUpstreamWater','inclDownstreamWater','inclOvertopping','qAllow',
+  'hazard','floodIsPMF','structClass','siteInfo','eqClass','eqSiteSpecific'
 ];
 function collectProject() {
   const inputs = {};
@@ -3177,7 +2871,8 @@ function collectProject() {
   });
   const designCode = document.querySelector('input[name=designCode]:checked')?.value || 'ferc';
   return {
-    app: 'DamStab', version: 1,
+    app: 'DamStab', version: 2,
+    canvas: { w: geoCanvas.width, h: geoCanvas.height },
     title: document.getElementById('projTitle').value || '',
     realNodes: state.realNodes,
     nodes: state.nodes,
@@ -3209,13 +2904,20 @@ function importProject(file) {
       const data = JSON.parse(e.target.result);
       if (data.app !== 'DamStab') { alert('Not a DamStab project file.'); return; }
       // Geometry / state
-      state.realNodes = data.realNodes || [];
-      state.nodes = data.nodes || [];
-      state.scale = data.scale ?? 1;
+      const pt = q => ({ x: Number(q.x) || 0, y: Number(q.y) || 0 });
+      state.nodes = (data.nodes || []).map(pt);
+      const real = (data.realNodes || []).map(pt);
+      state.scale = Number(data.scale) || 1;
+      if (data.canvas) { geoCanvas.width = Number(data.canvas.w) || 700; geoCanvas.height = Number(data.canvas.h) || 420; }
       state.unit = data.unit ?? 'ft';
-      state.baseElev = data.baseElev ?? 0;
-      state.datumPy = data.datumPy ?? null;
+      state.baseElev = Number(data.baseElev) || 0;
+      // Recover the datum line from the saved elevations, so the dam never shifts on load
+      state.datumPy = real.length && state.nodes.length
+        ? state.nodes[0].y + (real[0].y - state.baseElev) / state.scale
+        : (data.datumPy ?? null);
       state._bgImg = null;
+      state.imgData = null;
+      updateAIScanVisibility();
       // Inputs
       Object.entries(data.inputs || {}).forEach(([id, v]) => {
         const el = document.getElementById(id);
@@ -3224,17 +2926,16 @@ function importProject(file) {
       });
       // Design code radio
       if (data.designCode) {
-        const radio = document.querySelector(`input[name=designCode][value="${data.designCode}"]`);
-        if (radio) radio.checked = true;
+        document.querySelectorAll('input[name=designCode]').forEach(el => { el.checked = el.value === data.designCode; });
       }
       // Title
       document.getElementById('projTitle').value = data.title || '';
       // Additional loads
       addLoadState.length = 0;
-      (data.addLoads || []).forEach(l => addLoadState.push({ label: l.label || '', load: l.load || 0, x: l.x || 0, y: l.y || 0 }));
+      (data.addLoads || []).forEach(l => addLoadState.push({ label: l.label || '', load: Number(l.load) || 0, x: Number(l.x) || 0, y: Number(l.y) || 0 }));
       renderAddLoadTable();
       addHLoadState.length = 0;
-      (data.addHLoads || []).forEach(l => addHLoadState.push({ label: l.label || '', load: l.load || 0, x: l.x || 0, y: l.y || 0 }));
+      (data.addHLoads || []).forEach(l => addHLoadState.push({ label: l.label || '', load: Number(l.load) || 0, x: Number(l.x) || 0, y: Number(l.y) || 0 }));
       renderAddHLoadTable();
       // Refresh UI
       syncProjTitle();
@@ -3246,7 +2947,10 @@ function importProject(file) {
       updateNodeTable();
       updateGeoFig();
       updateConcDisplay();
-      alert('Project "' + (data.title || 'untitled') + '" loaded.');
+      clearResults();
+      alert('Project "' + (data.title || 'untitled') + '" loaded.' +
+        (!(data.version >= 2) ? ' It was saved by an older version: re-run the analysis, because the calculations have changed.' : '') +
+        (!(data.version >= 2) && data.unit === 'm' ? ' It was drawn in metres but the old version treated those as feet. Set the scale again.' : ''));
     } catch (err) {
       alert('Could not read project file: ' + err.message);
     }
@@ -3265,6 +2969,7 @@ function init() {
   renderAddLoadTable();
   updateConcDisplay();
   syncProjTitle();
+  setMode('add');
 }
 
 init();
